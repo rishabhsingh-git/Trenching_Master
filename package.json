@@ -1,0 +1,20 @@
+{
+  "name": "trenching-master",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:web": "npm --workspace apps/web run dev",
+    "dev:server": "npm --workspace apps/server run dev",
+    "build:web": "npm --workspace apps/web run build",
+    "build:server": "npm --workspace apps/server run build",
+    "seed:super-admin": "npm --workspace apps/server run seed:super-admin",
+    "seed:project-head": "npm --workspace apps/server run seed:project-head",
+    "seed:states": "npm --workspace apps/server run seed:states",
+    "seed:districts": "npm --workspace apps/server run seed:districts",
+    "seed:all": "npm --workspace apps/server run seed:all"
+  }
+}
+

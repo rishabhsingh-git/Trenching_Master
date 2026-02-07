@@ -1,0 +1,27 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  color: #0b0b0b;
+  background-color: #ffffff;
+}
+
+html.dark body {
+  color: #f5f5f5;
+  background-color: #0a0a0a;
+}
+
+img,
+svg,
+video {
+  max-width: 100%;
+  display: block;
+}
+
