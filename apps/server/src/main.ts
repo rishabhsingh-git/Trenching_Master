@@ -29,14 +29,23 @@ async function bootstrap() {
   );
   app.useGlobalInterceptors(new LoggingInterceptor(), new ResponseInterceptor());
   app.useGlobalGuards(new JwtAuthGuard(reflector), new RolesGuard(reflector));
+  
+  // Configure CORS BEFORE app.init() to ensure it's applied to all requests including preflight
   const corsOrigins = (process.env.CORS_ORIGIN ?? "http://localhost:5173,http://localhost:8080")
     .split(",")
     .map((origin) => origin.trim())
     .filter(Boolean);
+  
   app.enableCors({
     origin: corsOrigins.length > 0 ? corsOrigins : true,
-    credentials: true
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Accept', 'X-Requested-With'],
+    exposedHeaders: ['Content-Type', 'Authorization'],
+    preflightContinue: false,
+    optionsSuccessStatus: 204
   });
+  
   await app.init();
 
   const dataSource = app.get(DataSource);
@@ -114,35 +123,115 @@ async function bootstrap() {
         );
       }
 
-      const existing = await userRepository
+      const passwordHash = await bcrypt.hash(password, 10);
+      
+      // Check for existing users including soft-deleted ones (to handle unique constraint)
+      // Check by username first (username is always unique), then by email if provided
+      let existing = await userRepository
         .createQueryBuilder("user")
+        .withDeleted() // Include soft-deleted users
         .where("LOWER(user.username) = LOWER(:username)", { username })
         .getOne();
-
-      const passwordHash = await bcrypt.hash(password, 10);
-      if (!existing) {
-        await userRepository.save(
-          userRepository.create({
+      
+      // If not found by username and email is provided, check by email
+      if (!existing && email) {
+        existing = await userRepository
+          .createQueryBuilder("user")
+          .withDeleted() // Include soft-deleted users
+          .where("user.email IS NOT NULL AND LOWER(user.email) = LOWER(:email)", { email })
+          .getOne();
+      }
+      
+      // If user exists (including soft-deleted), restore and update it
+      if (existing) {
+        if (existing.deletedAt) {
+          // Restore soft-deleted user
+          existing.deletedAt = null;
+        }
+        existing.passwordHash = passwordHash;
+        existing.isActive = true;
+        existing.firstName = firstName;
+        existing.lastName = lastName;
+        if (email) existing.email = email;
+        if (phone) existing.phone = phone;
+        // Ensure SuperUser is always approved
+        if (roleName === RoleName.SuperUser) {
+          existing.isApproved = true;
+          existing.approvedAt = new Date();
+        }
+        if (!existing.roleId) {
+          existing.roleId = role.id;
+        }
+        if (params.stateId && !existing.stateId) {
+          existing.stateId = params.stateId;
+        }
+        await userRepository.save(existing);
+        console.log(`Updated ${label}: ${username}`);
+      } else {
+        // Create new user - use try-catch to handle any duplicate key errors
+        try {
+          const newUser = userRepository.create({
             username,
             firstName,
             lastName,
             email,
-          phone: phone ?? null,
+            phone: phone ?? null,
             passwordHash,
             roleId: role.id,
-          isActive: true,
-          stateId: params.stateId ?? null
-          })
-        );
-        console.log(`Seeded ${label}: ${username}`);
-      } else if (process.env.SEED_FORCE_PASSWORD !== "false") {
-        existing.passwordHash = passwordHash;
-        existing.isActive = true;
-        if (!existing.roleId) {
-          existing.roleId = role.id;
+            isActive: true,
+            isApproved: roleName === RoleName.SuperUser ? true : false, // SuperUser is always approved
+            approvedAt: roleName === RoleName.SuperUser ? new Date() : undefined,
+            stateId: params.stateId ?? null
+          });
+          
+          await userRepository.save(newUser);
+          console.log(`Seeded ${label}: ${username}`);
+        } catch (error: any) {
+          // Handle duplicate key errors gracefully (race condition or missed existing user)
+          if (error?.code === "23505" || error?.message?.includes("duplicate key")) {
+            console.log(`User ${label} (${username}) already exists (duplicate key), attempting to find and update...`);
+            
+            // Try to find the existing user one more time (might have been created between checks)
+            const existingUser = await userRepository
+              .createQueryBuilder("user")
+              .withDeleted()
+              .where("LOWER(user.username) = LOWER(:username)", { username })
+              .getOne();
+            
+            if (existingUser) {
+              // Restore if soft-deleted
+              if (existingUser.deletedAt) {
+                existingUser.deletedAt = null;
+              }
+              // Update user
+              existingUser.passwordHash = passwordHash;
+              existingUser.isActive = true;
+              existingUser.firstName = firstName;
+              existingUser.lastName = lastName;
+              if (email) existingUser.email = email;
+              if (phone) existingUser.phone = phone;
+              if (roleName === RoleName.SuperUser) {
+                existingUser.isApproved = true;
+                existingUser.approvedAt = new Date();
+              }
+              if (!existingUser.roleId) {
+                existingUser.roleId = role.id;
+              }
+              if (params.stateId && !existingUser.stateId) {
+                existingUser.stateId = params.stateId;
+              }
+              await userRepository.save(existingUser);
+              console.log(`Updated ${label}: ${username}`);
+            } else {
+              // User exists in DB but query can't find it - log and continue
+              console.log(`Warning: User ${label} (${username}) exists in database but could not be retrieved. Skipping.`);
+            }
+          } else {
+            // Log non-duplicate-key errors but don't crash the app
+            console.error(`Error creating user ${label} (${username}):`, error?.message || error);
+            // Don't re-throw - allow app to continue starting
+          }
         }
-        await userRepository.save(existing);
-        console.log(`Updated ${label} password: ${username}`);
       }
     };
 
@@ -170,18 +259,8 @@ async function bootstrap() {
       seedStateId = state.id;
     }
 
-    await ensureSeedUser({
-      roleName: RoleName.ProjectHead,
-      username: (process.env.SEED_USERNAME ?? "Rishabh").trim(),
-      password: process.env.SEED_PASSWORD ?? "RishabhHead",
-      firstName: process.env.SEED_FIRST_NAME ?? "Rishabh",
-      lastName: process.env.SEED_LAST_NAME ?? "Head",
-      email: process.env.SEED_EMAIL ?? "rishabh@example.com",
-      phone: process.env.SEED_PHONE ?? null,
-      stateId: seedStateId,
-      description: "State-level admin",
-      label: "project head"
-    });
+    // Project Head seed removed - only SuperAdmin is seeded automatically
+    // Project Head and other users should be created manually through the UI
   }
 
   const port = process.env.PORT ? Number(process.env.PORT) : 8080;

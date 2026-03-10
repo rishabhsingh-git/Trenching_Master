@@ -5,6 +5,8 @@ export type SurveyStatus = "DRAFT" | "SUBMITTED" | "VERIFIED" | "REJECTED";
 export type PanchayatPopSurveyData = {
   stateId?: string;
   districtId?: string;
+  stateName?: string;
+  districtName?: string;
   blockName?: string;
   oltLocation?: string;
   panchayatName?: string;
@@ -23,27 +25,32 @@ export type PanchayatPopSurveyData = {
   rackSpaceAvailable?: boolean;
   dieselGeneratorAvailable?: boolean;
   smpsAvailable?: boolean;
-  switchBoardType?: string;
-  powerSockets?: string;
-  powerInterruptionFrequency?: string;
-  phase?: string;
-  earthingAccessoriesRequirement?: string;
+  switchBoardType?: boolean | string; // Can be boolean (frontend) or string (backend)
+  powerSockets?: boolean | string; // Can be boolean (frontend) or string (backend)
+  powerInterruptionFrequency?: boolean | string; // Can be boolean (frontend) or string (backend)
+  phase?: "Single" | "Three" | string;
+  electricityHours?: string;
+  earthingAccessoriesRequirement?: boolean | string; // Can be boolean (frontend) or string (backend)
   rackSpaceDetails?: string;
   dgNameAndModel?: string;
   dgCapacityInKVA?: string;
   dgRuntimeInHours?: string;
   dgConsumptionPerHour?: string;
-  dgAutomaticOrManualStart?: string;
+  dgAutomaticOrManualStart?: boolean | string; // Can be boolean (frontend) or string (backend)
+  dgDetails?: string;
   smpsNameAndModel?: string;
   smpsPowerCapacityInWatts?: string;
   totalNoOfRectifiers?: string;
+  smpsDetails?: string;
   batteryNameAndModel?: string;
   batteryCapacityInAH?: string;
   noOfBatteries?: string;
   dimensionOfBattery?: string;
+  batteryDetails?: string;
   upsNameAndModel?: string;
   upsCapacityInAH?: string;
   backupInHours?: string;
+  upsDetails?: string;
   surveyEngineerName?: string;
   signature?: string;
   surveyDate?: string;
@@ -76,11 +83,44 @@ export type PanchayatPopSurvey = {
   contactName?: string | null;
   contactPhone?: string | null;
   remarks?: string | null;
+  districtManagerComments?: string | null;
   projectManagerComments?: string | null;
   projectHeadComments?: string | null;
   surveyData?: PanchayatPopSurveyData | null;
   createdAt: string;
   updatedAt: string;
+  submittedAt?: string | null;
+  createdById?: string | null;
+  districtManagerVerifiedById?: string | null;
+  districtManagerVerifiedAt?: string | null;
+  districtManagerApproved?: boolean;
+  projectManagerVerifiedById?: string | null;
+  projectManagerVerifiedAt?: string | null;
+  projectManagerApproved?: boolean;
+  projectHeadVerifiedById?: string | null;
+  projectHeadVerifiedAt?: string | null;
+  projectHeadApproved?: boolean;
+  rejectedById?: string | null;
+  rejectedAt?: string | null;
+  rejectedBy?: {
+    id: string;
+    firstName?: string | null;
+    lastName?: string | null;
+    role?: {
+      name: string;
+    };
+  } | null;
+  master?: {
+    id: string;
+    uniqueId?: string | null;
+    stateId: string;
+    districtId: string;
+    block: string;
+    gramPanchayat: string;
+    popName: string;
+    state?: { id: string; name: string };
+    district?: { id: string; name: string };
+  };
 };
 
 export type CreatePanchayatPopSurveyDto = {
@@ -97,10 +137,18 @@ export type UpdatePanchayatPopSurveyDto = {
   contactName?: string;
   contactPhone?: string;
   remarks?: string;
+  districtManagerComments?: string;
   projectManagerComments?: string;
   projectHeadComments?: string;
   status?: SurveyStatus;
   surveyData?: PanchayatPopSurveyData;
+  // Approval fields - sent by frontend, but backend validates and sets based on authenticated user's role
+  districtManagerApproved?: boolean;
+  districtManagerVerifiedById?: string;
+  projectManagerApproved?: boolean;
+  projectManagerVerifiedById?: string;
+  projectHeadApproved?: boolean;
+  projectHeadVerifiedById?: string;
 };
 
 export type RightOfWaySurveyData = {
@@ -139,11 +187,45 @@ export type RightOfWaySurvey = {
   contactName?: string | null;
   contactPhone?: string | null;
   remarks?: string | null;
+  districtManagerComments?: string | null;
   projectManagerComments?: string | null;
   projectHeadComments?: string | null;
+  createdById?: string | null;
+  submittedAt?: string | null;
+  districtManagerVerifiedById?: string | null;
+  districtManagerVerifiedAt?: string | null;
+  districtManagerApproved?: boolean;
+  projectManagerVerifiedById?: string | null;
+  projectManagerVerifiedAt?: string | null;
+  projectManagerApproved?: boolean;
+  projectHeadVerifiedById?: string | null;
+  projectHeadVerifiedAt?: string | null;
+  projectHeadApproved?: boolean;
+  rejectedById?: string | null;
+  rejectedAt?: string | null;
+  rejectedBy?: {
+    id: string;
+    firstName?: string | null;
+    lastName?: string | null;
+    role?: {
+      name: string;
+    };
+  } | null;
   surveyData?: RightOfWaySurveyData | null;
   createdAt: string;
   updatedAt: string;
+  master?: {
+    id: string;
+    uniqueId?: string | null;
+    stateId: string;
+    districtId: string;
+    spanId?: string | null;
+    trenchId?: string | null;
+    fromGpName?: string | null;
+    toGpName?: string | null;
+    state?: { id: string; name: string };
+    district?: { id: string; name: string };
+  };
 };
 
 export type CreateRightOfWaySurveyDto = {
@@ -160,20 +242,36 @@ export type UpdateRightOfWaySurveyDto = {
   contactName?: string;
   contactPhone?: string;
   remarks?: string;
+  districtManagerComments?: string;
   projectManagerComments?: string;
   projectHeadComments?: string;
   status?: SurveyStatus;
   surveyData?: RightOfWaySurveyData;
+  // Approval fields - sent by frontend, but backend validates and sets based on authenticated user's role
+  districtManagerApproved?: boolean;
+  districtManagerVerifiedById?: string;
+  projectManagerApproved?: boolean;
+  projectManagerVerifiedById?: string;
+  projectHeadApproved?: boolean;
+  projectHeadVerifiedById?: string;
+  rejectedById?: string;
+  rejectedAt?: Date;
 };
 
 // Panchayat POP Survey APIs
-export async function listPanchayatPopSurveys(stateId?: string, districtId?: string) {
-  return get<PanchayatPopSurvey[]>("/surveys/panchayat-pop", {
-    params: {
-      ...(stateId ? { stateId } : {}),
-      ...(districtId ? { districtId } : {})
-    }
-  });
+export async function listPanchayatPopSurveys(stateId?: string, districtId?: string, createdById?: string) {
+  const params: Record<string, string> = {};
+  if (stateId) params.stateId = stateId;
+  if (districtId) params.districtId = districtId;
+  if (createdById) params.createdById = createdById;
+  
+  try {
+    const result = await get<PanchayatPopSurvey[]>("/surveys/panchayat-pop", { params });
+    return result;
+  } catch (error) {
+    console.error("[API] listPanchayatPopSurveys error:", error);
+    throw error;
+  }
 }
 
 export async function getPanchayatPopSurvey(id: string) {
@@ -181,11 +279,35 @@ export async function getPanchayatPopSurvey(id: string) {
 }
 
 export async function createPanchayatPopSurvey(dto: CreatePanchayatPopSurveyDto) {
-  return post<PanchayatPopSurvey, CreatePanchayatPopSurveyDto>("/surveys/panchayat-pop", dto);
+  try {
+    const result = await post<PanchayatPopSurvey, CreatePanchayatPopSurveyDto>("/surveys/panchayat-pop", dto);
+    return result;
+  } catch (error) {
+    console.error("[API] Error creating survey:", error);
+    throw error;
+  }
 }
 
 export async function updatePanchayatPopSurvey(id: string, dto: UpdatePanchayatPopSurveyDto) {
-  return patch<PanchayatPopSurvey, UpdatePanchayatPopSurveyDto>(`/surveys/panchayat-pop/${id}`, dto);
+  console.log("[Surveys API] ========== updatePanchayatPopSurvey CALLED ==========");
+  console.log("[Surveys API] Survey ID:", id);
+  console.log("[Surveys API] Original DTO:", JSON.stringify(dto, null, 2));
+  
+  // Strip out any fields that shouldn't be in the update DTO (safety check)
+  const { stateId, districtId, masterId, id: _id, createdAt, updatedAt, ...cleanDto } = dto as any;
+  
+  console.log("[Surveys API] Cleaned DTO (after removing disallowed fields):", JSON.stringify(cleanDto, null, 2));
+  console.log("[Surveys API] About to call patch API...");
+  
+  try {
+    const result = await patch<PanchayatPopSurvey, UpdatePanchayatPopSurveyDto>(`/surveys/panchayat-pop/${id}`, cleanDto);
+    console.log("[Surveys API] ✅ API call successful, result:", result);
+    return result;
+  } catch (error) {
+    console.error("[Surveys API] ❌ API call failed:", error);
+    console.error("[API] FAILURE: Survey update failed", error);
+    throw error;
+  }
 }
 
 export async function verifyPanchayatPopSurvey(id: string) {
@@ -201,13 +323,19 @@ export async function deletePanchayatPopSurvey(id: string) {
 }
 
 // Right of Way Survey APIs
-export async function listRightOfWaySurveys(stateId?: string, districtId?: string) {
-  return get<RightOfWaySurvey[]>("/surveys/right-of-way", {
-    params: {
-      ...(stateId ? { stateId } : {}),
-      ...(districtId ? { districtId } : {})
-    }
-  });
+export async function listRightOfWaySurveys(stateId?: string, districtId?: string, createdById?: string) {
+  const params: Record<string, string> = {};
+  if (stateId) params.stateId = stateId;
+  if (districtId) params.districtId = districtId;
+  if (createdById) params.createdById = createdById;
+  
+  try {
+    const result = await get<RightOfWaySurvey[]>("/surveys/right-of-way", { params });
+    return result;
+  } catch (error) {
+    console.error("[API] listRightOfWaySurveys error:", error);
+    throw error;
+  }
 }
 
 export async function getRightOfWaySurvey(id: string) {
@@ -219,7 +347,25 @@ export async function createRightOfWaySurvey(dto: CreateRightOfWaySurveyDto) {
 }
 
 export async function updateRightOfWaySurvey(id: string, dto: UpdateRightOfWaySurveyDto) {
-  return patch<RightOfWaySurvey, UpdateRightOfWaySurveyDto>(`/surveys/right-of-way/${id}`, dto);
+  console.log("[Surveys API] ========== updateRightOfWaySurvey CALLED ==========");
+  console.log("[Surveys API] Survey ID:", id);
+  console.log("[Surveys API] Original DTO:", JSON.stringify(dto, null, 2));
+  
+  // Strip out any fields that shouldn't be in the update DTO (safety check)
+  const { stateId, districtId, masterId, id: _id, createdAt, updatedAt, ...cleanDto } = dto as any;
+  
+  console.log("[Surveys API] Cleaned DTO (after removing disallowed fields):", JSON.stringify(cleanDto, null, 2));
+  console.log("[Surveys API] About to call patch API...");
+  
+  try {
+    const result = await patch<RightOfWaySurvey, UpdateRightOfWaySurveyDto>(`/surveys/right-of-way/${id}`, cleanDto);
+    console.log("[Surveys API] ✅ API call successful, result:", result);
+    return result;
+  } catch (error) {
+    console.error("[Surveys API] ❌ API call failed:", error);
+    console.error("[API] FAILURE: Survey update failed", error);
+    throw error;
+  }
 }
 
 export async function verifyRightOfWaySurvey(id: string) {

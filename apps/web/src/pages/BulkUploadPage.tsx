@@ -89,6 +89,7 @@ export default function BulkUploadPage() {
     }
   });
 
+
   useEffect(() => {
     if (!toast) {
       return;
@@ -107,20 +108,24 @@ export default function BulkUploadPage() {
         const index = match ? Number(match[1]) : extraIndex + 1;
         if (!headers.has(index)) {
           const label = match ? match[2] : extra.key;
-          headers.set(index, { key: extra.key, label, normalized: normalizeLabel(label) });
+          const normalized = normalizeLabel(label);
+          // Exclude Span_ID and Trunch-ID from preview for ROW (they're auto-generated)
+          if (uploadType === "right-of-way" && (normalized === "spanid" || normalized === "trunchid" || normalized === "trenchid")) {
+            return; // Skip these headers
+          }
+          headers.set(index, { key: extra.key, label, normalized });
         }
       });
     });
     return Array.from(headers.entries())
       .sort((a, b) => a[0] - b[0])
       .map(([, header]) => header);
-  }, [previewRows]);
+  }, [previewRows, uploadType]);
 
   const rightOfWayFallbackHeaders = useMemo(
     () =>
       [
-        "Span ID",
-        "Trunch ID",
+        // Span ID and Trunch ID are auto-generated, don't show in preview
         "From GP",
         "To GP",
         "Start Latitude",
@@ -181,10 +186,12 @@ export default function BulkUploadPage() {
     }
     switch (header.normalized) {
       case "spanid":
-        return row.spanId || "NA";
+        // Span ID is auto-generated, don't show in preview
+        return "";
       case "trunchid":
       case "trenchid":
-        return row.trenchId || "NA";
+        // Trunch ID is auto-generated, don't show in preview
+        return "";
       case "fromgp":
       case "fromgpname":
         return row.fromGpName || "NA";
@@ -336,7 +343,7 @@ export default function BulkUploadPage() {
                       ))}
                     </tr>
                   ) : (
-                    <tr key={`${(row as CreateRightOfWayMasterDto).trenchId}-${index}`} className="border-b border-black/5 dark:border-white/10">
+                    <tr key={`${(row as CreateRightOfWayMasterDto).fromGpName}-${(row as CreateRightOfWayMasterDto).toGpName}-${index}`} className="border-b border-black/5 dark:border-white/10">
                       {(previewHeaders.length > 0 ? previewHeaders : rightOfWayFallbackHeaders).map(
                         (header) => (
                           <td key={header.key} className="px-3 py-2">
@@ -352,6 +359,7 @@ export default function BulkUploadPage() {
           </div>
         </div>
       ) : null}
+
     </div>
   );
 }

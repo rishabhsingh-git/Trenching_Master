@@ -29,10 +29,20 @@ async function seedSuperAdmin() {
 
   const existing = await userRepository
     .createQueryBuilder("user")
+    .leftJoinAndSelect("user.role", "role")
     .where("LOWER(user.username) = LOWER(:username)", { username })
     .getOne();
   if (existing) {
-    console.log("Super admin already exists.");
+    // Update existing SuperAdmin to ensure it's approved and active
+    if (existing.role?.name === RoleName.SuperUser) {
+      existing.isActive = true;
+      existing.isApproved = true;
+      existing.approvedAt = new Date();
+      await userRepository.save(existing);
+      console.log("Super admin updated - set to approved and active.");
+    } else {
+      console.log("User with this username exists but is not SuperAdmin.");
+    }
     await AppDataSource.destroy();
     return;
   }
@@ -47,7 +57,9 @@ async function seedSuperAdmin() {
       phone,
       passwordHash,
       roleId: role.id,
-      isActive: true
+      isActive: true,
+      isApproved: true, // SuperAdmin is always approved
+      approvedAt: new Date()
     })
   );
 

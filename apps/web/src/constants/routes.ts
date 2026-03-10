@@ -10,5 +10,8 @@ export const ROUTES = {
   rightOfWay: "/right-of-way",
   bulkUpload: "/bulk-upload",
   auditLogs: "/audit-logs",
+  surveyApproval: "/survey-approval",
+  rightOfWaySurveyApproval: "/right-of-way-approval",
+  supervisorDashboard: "/supervisor-dashboard",
 } as const;
 

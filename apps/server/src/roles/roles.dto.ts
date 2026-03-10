@@ -1,4 +1,4 @@
-import { IsOptional, IsString, MinLength } from "class-validator";
+import { IsOptional, IsString, MinLength, IsArray, IsUUID, ArrayMinSize } from "class-validator";
 
 export class CreateRoleDto {
   @IsString()
@@ -8,6 +8,9 @@ export class CreateRoleDto {
   @IsString()
   @IsOptional()
   description?: string;
+
+  @IsOptional()
+  hierarchyOrder?: number | null;
 }
 
 export class UpdateRoleDto {
@@ -18,6 +21,16 @@ export class UpdateRoleDto {
   @IsString()
   @IsOptional()
   description?: string;
+
+  @IsOptional()
+  hierarchyOrder?: number | null;
+}
+
+export class UpdateHierarchyDto {
+  @IsArray({ message: "roleIds must be an array" })
+  @ArrayMinSize(1, { message: "At least one role ID is required" })
+  @IsUUID(4, { each: true, message: "Each role ID must be a valid UUID" })
+  roleIds!: string[];
 }
 
 export class RoleResponseDto {

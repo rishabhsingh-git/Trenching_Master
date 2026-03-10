@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Link, Outlet, useRouterState } from "@tanstack/react-router";
+import { Link, Outlet, useRouterState, useNavigate } from "@tanstack/react-router";
 import { SkipLink } from "@/components/ui/SkipLink";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { useAuth } from "@/hooks/useAuth";
@@ -15,12 +15,14 @@ import {
   IconRoad,
   IconShield,
   IconUpload,
-  IconUsers
+  IconUsers,
+  IconClipboard
 } from "@/components/ui/Icons";
 
 export function MainLayout() {
   const { isAuthenticated, user, logout } = useAuth();
   const { location } = useRouterState();
+  const navigate = useNavigate();
   const [collapsed, setCollapsed] = useState(false);
   const role = user?.role;
   const navItems = useMemo(
@@ -47,6 +49,18 @@ export function MainLayout() {
       { label: "Master Data", to: ROUTES.masterData, icon: IconDatabase },
       { label: "Panchayat POP", to: ROUTES.panchayatPop, icon: IconMap },
       { label: "Right of Way", to: ROUTES.rightOfWay, icon: IconRoad },
+      {
+        label: "My Surveys",
+        to: ROUTES.supervisorDashboard,
+        icon: IconClipboard,
+        roles: [RoleName.Supervisor]
+      },
+      {
+        label: "Survey Approvals",
+        to: ROUTES.surveyApproval,
+        icon: IconShield,
+        roles: [RoleName.DistrictManager, RoleName.ProjectManager, RoleName.ProjectHead]
+      },
       {
         label: "Bulk Upload",
         to: ROUTES.bulkUpload,
@@ -79,13 +93,19 @@ export function MainLayout() {
             {isAuthenticated ? (
               <button
                 type="button"
-                onClick={logout}
+                onClick={() => {
+                  logout();
+                  navigate({ to: ROUTES.login });
+                }}
                 className="rounded-full border border-black px-3 py-1 text-sm hover:bg-black hover:text-white dark:border-white dark:hover:bg-white dark:hover:text-black"
               >
                 Sign out {user?.username ? `(${user.username})` : ""}
               </button>
             ) : (
-              <Link to={ROUTES.login} className="text-sm underline">
+              <Link
+                to={ROUTES.login}
+                className="rounded-full border border-black px-3 py-1 text-sm transition hover:bg-black hover:text-white dark:border-white dark:hover:bg-white dark:hover:text-black"
+              >
                 Sign in
               </Link>
             )}
@@ -116,7 +136,13 @@ export function MainLayout() {
           </div>
           <div className="flex flex-col gap-2">
             {navItems
-              .filter((item) => !item.roles || (role ? item.roles.includes(role) : false))
+              .filter((item) => {
+                if (!item.roles) return true;
+                if (!role) return false;
+                // Normalize role comparison - handle both lowercase and uppercase formats
+                const normalizedRole = role.toUpperCase();
+                return item.roles.some(r => r.toUpperCase() === normalizedRole);
+              })
               .map((item) => {
                 const Icon = item.icon;
                 const isActive = location.pathname.startsWith(item.to);

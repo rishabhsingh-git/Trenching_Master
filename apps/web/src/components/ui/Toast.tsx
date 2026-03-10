@@ -5,14 +5,14 @@ type ToastProps = {
 };
 
 const tones: Record<NonNullable<ToastProps["tone"]>, string> = {
-  success: "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-200",
-  error: "border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-200",
-  info: "border-blue-500/40 bg-blue-500/10 text-blue-700 dark:text-blue-200"
+  success: "border-emerald-600 bg-emerald-600 text-white dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-200",
+  error: "border-rose-600 bg-rose-600 text-white dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-200",
+  info: "border-blue-600 bg-blue-600 text-white dark:border-blue-500/40 dark:bg-blue-500/10 dark:text-blue-200"
 };
 
 export function Toast({ message, tone = "info", onClose }: ToastProps) {
   return (
-    <div className="fixed bottom-6 right-6 z-50">
+    <div className="fixed top-6 right-6 z-50">
       <div
         className={`flex max-w-sm items-start gap-3 rounded-2xl border px-4 py-3 text-sm shadow-lg backdrop-blur ${tones[tone]}`}
       >

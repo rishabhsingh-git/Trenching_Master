@@ -37,8 +37,19 @@ export type PanchayatPopMasterRecord = {
   block: string;
   gramPanchayat: string;
   popName: string;
+  uniqueId?: string | null;
   latitude?: number | null;
   longitude?: number | null;
+  supervisorAssignments?: Array<{
+    id: string;
+    supervisorId: string;
+    supervisor: {
+      id: string;
+      firstName: string;
+      lastName: string;
+      username: string;
+    };
+  }>;
   extras?: MasterDataExtra[];
 };
 
@@ -54,6 +65,16 @@ export type RightOfWayMasterRecord = {
   startLongitude: number;
   endLatitude: number;
   endLongitude: number;
+  supervisorAssignments?: Array<{
+    id: string;
+    supervisorId: string;
+    supervisor: {
+      id: string;
+      firstName: string;
+      lastName: string;
+      username: string;
+    };
+  }>;
   extras?: MasterDataExtra[];
 };
 

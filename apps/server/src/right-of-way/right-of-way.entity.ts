@@ -74,6 +74,28 @@ export class RightOfWaySurvey extends BaseEntity {
   @Column({ type: "timestamptz", nullable: true })
   projectHeadVerifiedAt?: Date | null;
 
+  @Column({ type: "text", nullable: true })
+  districtManagerComments?: string | null;
+
+  @Column({ type: "uuid", nullable: true })
+  rejectedById?: string | null;
+
+  @ManyToOne(() => User, { nullable: true })
+  @JoinColumn({ name: "rejectedById" })
+  rejectedBy?: User | null;
+
+  @Column({ type: "timestamptz", nullable: true })
+  rejectedAt?: Date | null;
+
+  @Column({ type: "boolean", default: false, nullable: false, name: "districtManagerApproved" })
+  districtManagerApproved!: boolean;
+
+  @Column({ type: "boolean", default: false, nullable: false, name: "projectManagerApproved" })
+  projectManagerApproved!: boolean;
+
+  @Column({ type: "boolean", default: false, nullable: false, name: "projectHeadApproved" })
+  projectHeadApproved!: boolean;
+
   @Column({ type: "timestamptz", nullable: true })
   submittedAt?: Date | null;
 

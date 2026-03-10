@@ -1,5 +1,6 @@
-import { Column, Entity } from "typeorm";
+import { Column, Entity, OneToMany } from "typeorm";
 import { BaseEntity } from "../common/entities/base.entity";
+import { RightOfWaySupervisorAssignment } from "./right-of-way-supervisor-assignment.entity";
 
 @Entity("right_of_way_masters")
 export class RightOfWayMaster extends BaseEntity {
@@ -35,5 +36,8 @@ export class RightOfWayMaster extends BaseEntity {
 
   @Column({ type: "jsonb", nullable: true })
   extras?: Array<{ key: string; value: string }> | null;
+
+  @OneToMany(() => RightOfWaySupervisorAssignment, (assignment) => assignment.master, { cascade: true })
+  supervisorAssignments?: RightOfWaySupervisorAssignment[];
 }
 

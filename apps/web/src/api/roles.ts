@@ -4,6 +4,7 @@ export interface Role {
   id: string;
   name: string;
   description: string;
+  hierarchyOrder: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -11,11 +12,13 @@ export interface Role {
 export interface CreateRoleDto {
   name: string;
   description?: string;
+  hierarchyOrder?: number | null;
 }
 
 export interface UpdateRoleDto {
   name: string;
   description?: string;
+  hierarchyOrder?: number | null;
 }
 
 export async function listRoles() {
@@ -36,5 +39,9 @@ export async function updateRole(id: string, dto: UpdateRoleDto) {
 
 export async function deleteRole(id: string) {
   return remove<{ id: string }>(`/roles/${id}`);
+}
+
+export async function updateRoleHierarchy(roleIds: string[]) {
+  return patch<{ success: boolean }, { roleIds: string[] }>("/roles/hierarchy/update", { roleIds });
 }
 

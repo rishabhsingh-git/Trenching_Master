@@ -17,20 +17,25 @@ export type Project = {
     id: string;
     username: string;
     name?: string | null;
+    role?: {
+      id: string;
+      name: string;
+    } | null;
   } | null;
   createdAt: string;
   updatedAt: string;
 };
 
 export type CreateProjectDto = {
-  projectCode: string;
   projectName: string;
   projectType: string;
   description?: string;
   ownerOrganization?: string;
   startDate?: string;
   endDate?: string;
-  status?: ProjectStatus;
+  // Note: status and projectCode are not allowed in CreateProjectDto
+  // - status defaults to "active" on backend
+  // - projectCode is auto-generated on backend
 };
 
 export type UpdateProjectDto = {
@@ -53,7 +58,18 @@ export async function getProject(id: string) {
 }
 
 export async function createProject(dto: CreateProjectDto) {
-  return post<Project, CreateProjectDto>("/projects", dto);
+  // Ensure we only send allowed fields (exclude status and projectCode)
+  const cleanDto: CreateProjectDto = {
+    projectName: dto.projectName,
+    projectType: dto.projectType,
+  };
+  
+  if (dto.description) cleanDto.description = dto.description;
+  if (dto.ownerOrganization) cleanDto.ownerOrganization = dto.ownerOrganization;
+  if (dto.startDate) cleanDto.startDate = dto.startDate;
+  if (dto.endDate) cleanDto.endDate = dto.endDate;
+  
+  return post<Project, CreateProjectDto>("/projects", cleanDto);
 }
 
 export async function updateProject(id: string, dto: UpdateProjectDto) {

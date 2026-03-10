@@ -18,13 +18,21 @@ import {
   listRightOfWayMaster,
   resetPanchayatPopMaster,
   resetRightOfWayMaster,
-  updatePanchayatPopMaster
+  updatePanchayatPopMaster,
+  getSupervisorsByState,
+  assignPanchayatPopToSupervisor,
+  removePanchayatPopSupervisorAssignment,
+  getRowSupervisorsByState,
+  assignRightOfWayToSupervisor,
+  removeRightOfWaySupervisorAssignment
 } from "@/api/masterData";
 import { useAuth } from "@/hooks/useAuth";
 import { RoleName } from "@/types/roles";
+import { isSuperUser, isProjectHead, isProjectManager } from "@/utils/roleUtils";
 import { MasterDataExtra, PanchayatPopMasterRecord, RightOfWayMasterRecord } from "@/types/masterData";
 import { Button } from "@/components/ui/Button";
 import { Toast } from "@/components/ui/Toast";
+import { ConfirmModal } from "@/components/ui/Modal";
 import { TextInput } from "@/components/ui/TextInput";
 
 export default function MasterDataPage() {
@@ -45,11 +53,16 @@ export default function MasterDataPage() {
   const [panchayatPagination, setPanchayatPagination] = useState({ pageIndex: 0, pageSize: 10 });
   const [rowPagination, setRowPagination] = useState({ pageIndex: 0, pageSize: 10 });
   const [rowSorting, setRowSorting] = useState<SortingState>([]);
-  const isStateLocked = Boolean(user?.stateId) && user?.role !== RoleName.SuperUser;
+  const [deleteModal, setDeleteModal] = useState<{ isOpen: boolean; rowId: string }>({ isOpen: false, rowId: "" });
+  const [selectedRecords, setSelectedRecords] = useState<Set<string>>(new Set());
+  const [bulkAssignSupervisorId, setBulkAssignSupervisorId] = useState<string>("");
+  const [selectedRowRecords, setSelectedRowRecords] = useState<Set<string>>(new Set());
+  const [bulkAssignRowSupervisorId, setBulkAssignRowSupervisorId] = useState<string>("");
+  const isStateLocked = Boolean(user?.stateId) && !isSuperUser(user?.role);
   const canResetAll =
-    user?.role === RoleName.SuperUser ||
-    user?.role === RoleName.ProjectHead ||
-    user?.role === RoleName.ProjectManager;
+    isSuperUser(user?.role) ||
+    isProjectHead(user?.role) ||
+    isProjectManager(user?.role);
   const effectiveStateId = isStateLocked ? user?.stateId ?? stateId : stateId;
   const resetScopeLabel = effectiveStateId ? "the selected filters" : "all states";
 
@@ -122,7 +135,36 @@ export default function MasterDataPage() {
 
   const masterQuery = useQuery({
     queryKey: ["master-data", effectiveStateId ?? "none", districtId ?? "all"],
-    queryFn: () => listPanchayatPopMaster(effectiveStateId, districtId || undefined),
+    queryFn: async () => {
+      console.log(`[MasterDataPage] Fetching master data with stateId: ${effectiveStateId}, districtId: ${districtId}`);
+      const data = await listPanchayatPopMaster(effectiveStateId, districtId || undefined);
+      console.log(`[MasterDataPage] Received ${data.length} records from API`);
+      
+      // Log supervisor assignment data
+      data.forEach((record, index) => {
+        if (record.supervisorAssignments && record.supervisorAssignments.length > 0) {
+          console.log(`[MasterDataPage] Record ${index} (ID: ${record.id}) supervisor assignments:`, 
+            record.supervisorAssignments.map(a => ({
+              id: a.id,
+              supervisorId: a.supervisorId,
+              supervisor: a.supervisor ? {
+                id: a.supervisor.id,
+                firstName: a.supervisor.firstName,
+                lastName: a.supervisor.lastName,
+                username: a.supervisor.username
+              } : null,
+              supervisorIsNull: a.supervisor === null,
+              supervisorIsUndefined: a.supervisor === undefined,
+              fullAssignment: a
+            }))
+          );
+        } else {
+          console.log(`[MasterDataPage] Record ${index} (ID: ${record.id}) has no supervisor assignments`);
+        }
+      });
+      
+      return data;
+    },
     enabled: Boolean(effectiveStateId)
   });
 
@@ -130,6 +172,124 @@ export default function MasterDataPage() {
     queryKey: ["right-of-way-master", effectiveStateId ?? "none", districtId ?? "all"],
     queryFn: () => listRightOfWayMaster(effectiveStateId, districtId || undefined),
     enabled: Boolean(effectiveStateId)
+  });
+
+  // Fetch supervisors for assignment - fetch for the selected state (Panchayat POP)
+  const supervisorsQueries = useQuery({
+    queryKey: ["supervisors", effectiveStateId ?? "none"],
+    queryFn: async () => {
+      if (!effectiveStateId) {
+        console.warn("[Supervisors Query] No effectiveStateId provided");
+        return [];
+      }
+      console.log(`[Supervisors Query] Fetching supervisors for state: ${effectiveStateId}`);
+      try {
+        const supervisors = await getSupervisorsByState(effectiveStateId);
+        console.log(`[Supervisors Query] Successfully fetched ${supervisors.length} supervisors:`, supervisors);
+        return supervisors;
+      } catch (error: any) {
+        console.error(`[Supervisors Query] Error fetching supervisors:`, error);
+        console.error(`[Supervisors Query] Error details:`, error?.response?.data || error?.message);
+        return [];
+      }
+    },
+    enabled: activeTab === "panchayat-pop" && Boolean(effectiveStateId),
+    staleTime: 30000, // Cache for 30 seconds
+    retry: 2
+  });
+
+  // Fetch supervisors for ROW assignment
+  const rowSupervisorsQueries = useQuery({
+    queryKey: ["row-supervisors", effectiveStateId ?? "none"],
+    queryFn: async () => {
+      if (!effectiveStateId) {
+        console.warn("[ROW Supervisors Query] No effectiveStateId provided");
+        return [];
+      }
+      console.log(`[ROW Supervisors Query] Fetching supervisors for state: ${effectiveStateId}`);
+      try {
+        const supervisors = await getRowSupervisorsByState(effectiveStateId);
+        console.log(`[ROW Supervisors Query] Successfully fetched ${supervisors.length} supervisors:`, supervisors);
+        return supervisors;
+      } catch (error: any) {
+        console.error(`[ROW Supervisors Query] Error fetching supervisors:`, error);
+        console.error(`[ROW Supervisors Query] Error details:`, error?.response?.data || error?.message);
+        return [];
+      }
+    },
+    enabled: activeTab === "right-of-way" && Boolean(effectiveStateId),
+    staleTime: 30000,
+    retry: 2
+  });
+
+  const assignMutation = useMutation({
+    mutationFn: ({ masterId, supervisorId }: { masterId: string; supervisorId: string }) =>
+      assignPanchayatPopToSupervisor(masterId, supervisorId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["master-data"] });
+      setToast({ message: "Record assigned to supervisor successfully.", tone: "success" });
+    },
+    onError: () => {
+      setToast({ message: "Failed to assign record. Please try again.", tone: "error" });
+    }
+  });
+
+  const bulkAssignMutation = useMutation({
+    mutationFn: async ({ recordIds, supervisorId }: { recordIds: string[]; supervisorId: string }) => {
+      // Assign all selected records to the supervisor
+      const promises = recordIds.map(masterId => assignPanchayatPopToSupervisor(masterId, supervisorId));
+      await Promise.all(promises);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["master-data"] });
+      setSelectedRecords(new Set());
+      setBulkAssignSupervisorId("");
+      setToast({ message: "Records assigned to supervisor successfully.", tone: "success" });
+    },
+    onError: () => {
+      setToast({ message: "Failed to assign records. Please try again.", tone: "error" });
+    }
+  });
+
+  const removeRowAssignmentMutation = useMutation({
+    mutationFn: ({ masterId, supervisorId }: { masterId: string; supervisorId: string }) =>
+      removeRightOfWaySupervisorAssignment(masterId, supervisorId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["right-of-way-master"] });
+      setToast({ message: "Supervisor assignment removed successfully.", tone: "success" });
+    },
+    onError: () => {
+      setToast({ message: "Failed to remove assignment. Please try again.", tone: "error" });
+    }
+  });
+
+  const bulkAssignRowMutation = useMutation({
+    mutationFn: async ({ recordIds, supervisorId }: { recordIds: string[]; supervisorId: string }) => {
+      // Assign all selected ROW records to the supervisor
+      const promises = recordIds.map(masterId => assignRightOfWayToSupervisor(masterId, supervisorId));
+      await Promise.all(promises);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["right-of-way-master"] });
+      setSelectedRowRecords(new Set());
+      setBulkAssignRowSupervisorId("");
+      setToast({ message: "Records assigned to supervisor successfully.", tone: "success" });
+    },
+    onError: () => {
+      setToast({ message: "Failed to assign records. Please try again.", tone: "error" });
+    }
+  });
+
+  const removeAssignmentMutation = useMutation({
+    mutationFn: ({ masterId, supervisorId }: { masterId: string; supervisorId: string }) =>
+      removePanchayatPopSupervisorAssignment(masterId, supervisorId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["master-data"] });
+      setToast({ message: "Supervisor assignment removed successfully.", tone: "success" });
+    },
+    onError: () => {
+      setToast({ message: "Failed to remove assignment. Please try again.", tone: "error" });
+    }
   });
 
   const updateMutation = useMutation({
@@ -192,6 +352,14 @@ export default function MasterDataPage() {
     const timer = window.setTimeout(() => setToast(null), 4000);
     return () => window.clearTimeout(timer);
   }, [toast]);
+
+  // Force refetch supervisors when state changes
+  useEffect(() => {
+    if (activeTab === "panchayat-pop" && effectiveStateId) {
+      console.log(`[useEffect] State changed to ${effectiveStateId}, invalidating supervisors query`);
+      queryClient.invalidateQueries({ queryKey: ["supervisors", effectiveStateId] });
+    }
+  }, [effectiveStateId, activeTab, queryClient]);
 
   const popOptions = useMemo(() => {
     const names = new Set<string>();
@@ -531,7 +699,7 @@ export default function MasterDataPage() {
     });
   }, [rightOfWayQuery.data, rightOfWayColumnOrder]);
 
-  const canEdit = user?.role === RoleName.ProjectHead || user?.role === RoleName.ProjectManager || user?.role === RoleName.SuperUser;
+  const canEdit = isProjectHead(user?.role) || isProjectManager(user?.role) || isSuperUser(user?.role);
 
   const startEdit = (row: PanchayatPopMasterRecord) => {
     setEditingRow(row);
@@ -610,14 +778,129 @@ export default function MasterDataPage() {
 
   const columns = useMemo<ColumnDef<PanchayatPopMasterRecord>[]>(
     () => {
+      // Checkbox column for selection
+      const checkboxColumn: ColumnDef<PanchayatPopMasterRecord> = {
+        id: "select",
+        header: ({ table }) => (
+          <div className="flex items-center justify-center">
+            <input
+              type="checkbox"
+              checked={table.getIsAllPageRowsSelected()}
+              onChange={table.getToggleAllPageRowsSelectedHandler()}
+              className="h-4 w-4 cursor-pointer rounded border-2 border-neutral-300 bg-white text-blue-600 transition-all hover:border-blue-400 focus:ring-2 focus:ring-blue-500 focus:ring-offset-0 dark:border-neutral-600 dark:bg-neutral-800 dark:hover:border-blue-500 dark:focus:ring-blue-400"
+            />
+          </div>
+        ),
+        cell: ({ row }) => (
+          <div className="flex items-center justify-center">
+            <input
+              type="checkbox"
+              checked={row.getIsSelected()}
+              onChange={row.getToggleSelectedHandler()}
+              className="h-4 w-4 cursor-pointer rounded border-2 border-neutral-300 bg-white text-blue-600 transition-all hover:border-blue-400 focus:ring-2 focus:ring-blue-500 focus:ring-offset-0 dark:border-neutral-600 dark:bg-neutral-800 dark:hover:border-blue-500 dark:focus:ring-blue-400"
+            />
+          </div>
+        ),
+        enableSorting: false,
+        enableHiding: false,
+        size: 50
+      };
+
+      // Always add Unique ID as the first column
+      const uniqueIdColumn: ColumnDef<PanchayatPopMasterRecord> = {
+        header: "Unique ID",
+        accessorFn: (row) => row.uniqueId || "-",
+        cell: (info) => (
+          <span className="font-mono text-xs">{info.getValue() as string}</span>
+        )
+      };
+
+      // Assigned Supervisors column
+      const assignedSupervisorsColumn: ColumnDef<PanchayatPopMasterRecord> = {
+        header: "Assigned Supervisors",
+        cell: (info) => {
+          const record = info.row.original;
+          
+          if (!record.supervisorAssignments || record.supervisorAssignments.length === 0) {
+            return <span className="text-xs text-neutral-500">No assignments</span>;
+          }
+          
+          return (
+            <div className="flex flex-wrap gap-1">
+              {record.supervisorAssignments.map((assignment) => {
+                if (!assignment.supervisor) {
+                  return (
+                    <span
+                      key={assignment.id}
+                      className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2 py-1 text-xs text-red-700 dark:bg-red-900/30 dark:text-red-200"
+                    >
+                      Supervisor ID: {assignment.supervisorId} (NOT FOUND)
+                      <button
+                        type="button"
+                        onClick={() => {
+                          removeAssignmentMutation.mutate({
+                            masterId: record.id,
+                            supervisorId: assignment.supervisorId
+                          });
+                        }}
+                        className="ml-1 hover:text-red-900 dark:hover:text-red-100"
+                        disabled={removeAssignmentMutation.isPending}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  );
+                }
+                
+                return (
+                  <span
+                    key={assignment.id}
+                    className="inline-flex items-center gap-1 rounded-full bg-blue-100 px-2 py-1 text-xs text-blue-700 dark:bg-blue-900/30 dark:text-blue-200"
+                  >
+                    {assignment.supervisor.firstName} {assignment.supervisor.lastName}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        removeAssignmentMutation.mutate({
+                          masterId: record.id,
+                          supervisorId: assignment.supervisorId
+                        });
+                      }}
+                      className="ml-1 hover:text-blue-900 dark:hover:text-blue-100"
+                      disabled={removeAssignmentMutation.isPending}
+                    >
+                      ×
+                    </button>
+                  </span>
+                );
+              })}
+            </div>
+          );
+        }
+      };
+
       if (orderedHeaders.length > 0) {
-        return orderedHeaders.map((header) => ({
-          header: header.label,
-          accessorFn: (row) => formatValue(resolveMasterValue(row, header))
-        }));
+        return [
+          checkboxColumn,
+          uniqueIdColumn,
+          assignedSupervisorsColumn,
+          ...orderedHeaders.map((header) => ({
+            header: header.label,
+            accessorFn: (row: PanchayatPopMasterRecord) => formatValue(resolveMasterValue(row, header))
+          }))
+        ];
       }
       
       return [
+        checkboxColumn,
+        { 
+          header: "Unique ID", 
+          accessorFn: (row) => row.uniqueId || "-",
+          cell: (info) => (
+            <span className="font-mono text-xs">{info.getValue() as string}</span>
+          )
+        },
+        assignedSupervisorsColumn,
         { header: "STATE CODE", accessorFn: (row) => formatValue(getExtra(row, "stateCode")) },
         { header: "BA", accessorFn: (row) => formatValue(getExtra(row, "ba")) },
         { header: "OA", accessorFn: (row) => formatValue(getExtra(row, "oa")) },
@@ -646,7 +929,7 @@ export default function MasterDataPage() {
         }
       ];
     },
-    [districtMap, orderedHeaders, stateMap]
+    [districtMap, orderedHeaders, stateMap, removeAssignmentMutation]
   );
 
   const resolveRowExtra = (row: RightOfWayMasterRecord, key: string) =>
@@ -701,19 +984,117 @@ export default function MasterDataPage() {
 
   const rightOfWayColumns = useMemo<ColumnDef<RightOfWayMasterRecord>[]>(
     () => {
+      // Checkbox column for selection
+      const rowCheckboxColumn: ColumnDef<RightOfWayMasterRecord> = {
+        id: "select",
+        header: ({ table }) => (
+          <div className="flex items-center justify-center">
+            <input
+              type="checkbox"
+              checked={table.getIsAllPageRowsSelected()}
+              onChange={table.getToggleAllPageRowsSelectedHandler()}
+              className="h-4 w-4 cursor-pointer rounded border-2 border-neutral-300 bg-white text-blue-600 transition-all hover:border-blue-400 focus:ring-2 focus:ring-blue-500 focus:ring-offset-0 dark:border-neutral-600 dark:bg-neutral-800 dark:hover:border-blue-500 dark:focus:ring-blue-400"
+            />
+          </div>
+        ),
+        cell: ({ row }) => (
+          <div className="flex items-center justify-center">
+            <input
+              type="checkbox"
+              checked={row.getIsSelected()}
+              onChange={row.getToggleSelectedHandler()}
+              className="h-4 w-4 cursor-pointer rounded border-2 border-neutral-300 bg-white text-blue-600 transition-all hover:border-blue-400 focus:ring-2 focus:ring-blue-500 focus:ring-offset-0 dark:border-neutral-600 dark:bg-neutral-800 dark:hover:border-blue-500 dark:focus:ring-blue-400"
+            />
+          </div>
+        ),
+        enableSorting: false,
+        enableHiding: false,
+        size: 50
+      };
+
+      // Assigned Supervisors column for ROW
+      const rowAssignedSupervisorsColumn: ColumnDef<RightOfWayMasterRecord> = {
+        header: "Assigned Supervisors",
+        cell: (info) => {
+          const record = info.row.original;
+          
+          if (!record.supervisorAssignments || record.supervisorAssignments.length === 0) {
+            return <span className="text-xs text-neutral-500">No assignments</span>;
+          }
+          
+          return (
+            <div className="flex flex-wrap gap-1">
+              {record.supervisorAssignments.map((assignment) => {
+                if (!assignment.supervisor) {
+                  return (
+                    <span
+                      key={assignment.id}
+                      className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2 py-1 text-xs text-red-700 dark:bg-red-900/30 dark:text-red-200"
+                    >
+                      Supervisor ID: {assignment.supervisorId} (NOT FOUND)
+                      <button
+                        type="button"
+                        onClick={() => {
+                          removeRowAssignmentMutation.mutate({
+                            masterId: record.id,
+                            supervisorId: assignment.supervisorId
+                          });
+                        }}
+                        className="ml-1 hover:text-red-900 dark:hover:text-red-100"
+                        disabled={removeRowAssignmentMutation.isPending}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  );
+                }
+                
+                return (
+                  <span
+                    key={assignment.id}
+                    className="inline-flex items-center gap-1 rounded-full bg-blue-100 px-2 py-1 text-xs text-blue-700 dark:bg-blue-900/30 dark:text-blue-200"
+                  >
+                    {assignment.supervisor.firstName} {assignment.supervisor.lastName}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        removeRowAssignmentMutation.mutate({
+                          masterId: record.id,
+                          supervisorId: assignment.supervisorId
+                        });
+                      }}
+                      className="ml-1 hover:text-blue-900 dark:hover:text-blue-100"
+                      disabled={removeRowAssignmentMutation.isPending}
+                    >
+                      ×
+                    </button>
+                  </span>
+                );
+              })}
+            </div>
+          );
+        }
+      };
+
       if (orderedRowHeaders.length > 0) {
-        return orderedRowHeaders.map((header) => {
-          const canSort = rowSortableHeaders.has(header.normalized);
-          return {
-            header: header.label,
-            accessorFn: (row) => formatValue(resolveRowValue(row, header)),
-            enableSorting: canSort,
-            sortingFn: canSort ? "alphanumeric" : undefined
-          };
-        });
+        return [
+          rowCheckboxColumn,
+          rowAssignedSupervisorsColumn,
+          ...orderedRowHeaders.map((header) => {
+            const canSort = rowSortableHeaders.has(header.normalized);
+            return {
+              header: header.label,
+              accessorFn: (row: RightOfWayMasterRecord) => formatValue(resolveRowValue(row, header)),
+              enableSorting: canSort,
+              sortingFn: canSort ? ("alphanumeric" as const) : undefined
+            };
+          })
+        ];
       }
       
       return [
+        rowCheckboxColumn,
+        rowAssignedSupervisorsColumn,
         {
           header: "STATE NAME",
           accessorFn: (row) => formatValue(row.stateId ? stateMap.get(row.stateId) : undefined)
@@ -748,7 +1129,7 @@ export default function MasterDataPage() {
         { header: "ROW Chainage B End Longitude", accessorFn: (row) => formatValue(row.endLongitude) }
       ];
     },
-    [districtMap, orderedRowHeaders, rowSortableHeaders, stateMap]
+    [districtMap, orderedRowHeaders, rowSortableHeaders, stateMap, removeRowAssignmentMutation]
   );
 
   const actionColumn: ColumnDef<PanchayatPopMasterRecord> | null = canEdit
@@ -779,18 +1160,47 @@ export default function MasterDataPage() {
   const panchayatTable = useReactTable({
     data: filteredRows,
     columns: actionColumn ? [...columns, actionColumn] : columns,
-    state: { pagination: panchayatPagination },
+    state: { 
+      pagination: panchayatPagination,
+      rowSelection: Object.fromEntries(Array.from(selectedRecords).map(id => [id, true]))
+    },
     onPaginationChange: setPanchayatPagination,
+    enableRowSelection: true,
+    getRowId: (row) => row.id,
+    onRowSelectionChange: (updater) => {
+      const currentSelection = Object.fromEntries(Array.from(selectedRecords).map(id => [id, true]));
+      const newSelection = typeof updater === 'function' ? updater(currentSelection) : updater;
+      setSelectedRecords(new Set(Object.keys(newSelection).filter(key => newSelection[key])));
+    },
     getCoreRowModel: getCoreRowModel(),
     getPaginationRowModel: getPaginationRowModel()
   });
+  
+  // Clear selection when filters change
+  useEffect(() => {
+    setSelectedRecords(new Set());
+    setBulkAssignSupervisorId("");
+    setSelectedRowRecords(new Set());
+    setBulkAssignRowSupervisorId("");
+  }, [stateId, districtId, popFilter]);
 
   const rightOfWayTable = useReactTable({
     data: rightOfWayQuery.data ?? [],
     columns: rightOfWayColumns,
-    state: { pagination: rowPagination, sorting: rowSorting },
+    state: { 
+      pagination: rowPagination, 
+      sorting: rowSorting,
+      rowSelection: Object.fromEntries(Array.from(selectedRowRecords).map(id => [id, true]))
+    },
     onPaginationChange: setRowPagination,
     onSortingChange: setRowSorting,
+    enableRowSelection: true,
+    getRowId: (row) => row.id,
+    onRowSelectionChange: (updater) => {
+      const currentSelection = Object.fromEntries(Array.from(selectedRowRecords).map(id => [id, true]));
+      const newSelection = typeof updater === 'function' ? updater(currentSelection) : updater;
+      setSelectedRowRecords(new Set(Object.keys(newSelection).filter(key => newSelection[key])));
+    },
     getCoreRowModel: getCoreRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
     getSortedRowModel: getSortedRowModel()
@@ -1095,6 +1505,70 @@ export default function MasterDataPage() {
               </p>
             </div>
           </div>
+          
+          {/* Bulk Assign Toolbar */}
+          {selectedRecords.size > 0 && (
+            <div className="mt-4 rounded-xl border border-blue-200 bg-blue-50 p-4 dark:border-blue-800 dark:bg-blue-900/20">
+              <div className="flex flex-wrap items-center gap-4">
+                <div className="text-sm font-medium text-blue-900 dark:text-blue-100">
+                  {selectedRecords.size} record{selectedRecords.size !== 1 ? 's' : ''} selected
+                </div>
+                <div className="flex-1 flex items-center gap-3">
+                  <label className="text-sm text-blue-900 dark:text-blue-100 whitespace-nowrap">
+                    Assign to supervisor:
+                  </label>
+                  <select
+                    className="flex-1 max-w-xs rounded-xl border border-blue-300 bg-white px-3 py-2 text-sm text-black outline-none transition focus:ring-2 focus:ring-blue-500 dark:border-blue-700 dark:bg-black dark:text-white dark:focus:ring-blue-400"
+                    value={bulkAssignSupervisorId}
+                    onChange={(e) => setBulkAssignSupervisorId(e.target.value)}
+                    disabled={bulkAssignMutation.isPending || supervisorsQueries.isLoading}
+                  >
+                    <option value="">
+                      {supervisorsQueries.isLoading 
+                        ? "Loading supervisors..." 
+                        : supervisorsQueries.isError
+                          ? "Error loading supervisors"
+                          : supervisorsQueries.data && supervisorsQueries.data.length > 0
+                            ? "Select supervisor"
+                            : "No supervisors available"}
+                    </option>
+                    {supervisorsQueries.data?.map((supervisor) => (
+                      <option key={supervisor.id} value={supervisor.id}>
+                        {supervisor.firstName} {supervisor.lastName} ({supervisor.username})
+                      </option>
+                    ))}
+                  </select>
+                  <Button
+                    type="button"
+                    variant="primary"
+                    onClick={() => {
+                      if (bulkAssignSupervisorId && selectedRecords.size > 0) {
+                        bulkAssignMutation.mutate({
+                          recordIds: Array.from(selectedRecords),
+                          supervisorId: bulkAssignSupervisorId
+                        });
+                      }
+                    }}
+                    disabled={!bulkAssignSupervisorId || bulkAssignMutation.isPending || selectedRecords.size === 0}
+                    className="whitespace-nowrap"
+                  >
+                    {bulkAssignMutation.isPending ? "Assigning..." : "Assign Selected"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() => {
+                      setSelectedRecords(new Set());
+                      setBulkAssignSupervisorId("");
+                    }}
+                    disabled={bulkAssignMutation.isPending}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
           <div className="mt-4 overflow-x-auto">
             <table className="min-w-full text-left text-sm">
               <thead className="border-b border-black/10 text-xs uppercase text-neutral-500 dark:border-white/10 dark:text-neutral-400">
@@ -1180,6 +1654,70 @@ export default function MasterDataPage() {
               </p>
             </div>
           </div>
+          
+          {/* Bulk Assign Toolbar for ROW */}
+          {selectedRowRecords.size > 0 && (
+            <div className="mt-4 rounded-xl border border-blue-200 bg-blue-50 p-4 dark:border-blue-800 dark:bg-blue-900/20">
+              <div className="flex flex-wrap items-center gap-4">
+                <div className="text-sm font-medium text-blue-900 dark:text-blue-100">
+                  {selectedRowRecords.size} record{selectedRowRecords.size !== 1 ? 's' : ''} selected
+                </div>
+                <div className="flex-1 flex items-center gap-3">
+                  <label className="text-sm text-blue-900 dark:text-blue-100 whitespace-nowrap">
+                    Assign to supervisor:
+                  </label>
+                  <select
+                    className="flex-1 max-w-xs rounded-xl border border-blue-300 bg-white px-3 py-2 text-sm text-black outline-none transition focus:ring-2 focus:ring-blue-500 dark:border-blue-700 dark:bg-black dark:text-white dark:focus:ring-blue-400"
+                    value={bulkAssignRowSupervisorId}
+                    onChange={(e) => setBulkAssignRowSupervisorId(e.target.value)}
+                    disabled={bulkAssignRowMutation.isPending || rowSupervisorsQueries.isLoading}
+                  >
+                    <option value="">
+                      {rowSupervisorsQueries.isLoading 
+                        ? "Loading supervisors..." 
+                        : rowSupervisorsQueries.isError
+                          ? "Error loading supervisors"
+                          : rowSupervisorsQueries.data && rowSupervisorsQueries.data.length > 0
+                            ? "Select supervisor"
+                            : "No supervisors available"}
+                    </option>
+                    {rowSupervisorsQueries.data?.map((supervisor) => (
+                      <option key={supervisor.id} value={supervisor.id}>
+                        {supervisor.firstName} {supervisor.lastName} ({supervisor.username})
+                      </option>
+                    ))}
+                  </select>
+                  <Button
+                    type="button"
+                    variant="primary"
+                    onClick={() => {
+                      if (bulkAssignRowSupervisorId && selectedRowRecords.size > 0) {
+                        bulkAssignRowMutation.mutate({
+                          recordIds: Array.from(selectedRowRecords),
+                          supervisorId: bulkAssignRowSupervisorId
+                        });
+                      }
+                    }}
+                    disabled={!bulkAssignRowSupervisorId || bulkAssignRowMutation.isPending || selectedRowRecords.size === 0}
+                    className="whitespace-nowrap"
+                  >
+                    {bulkAssignRowMutation.isPending ? "Assigning..." : "Assign Selected"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() => {
+                      setSelectedRowRecords(new Set());
+                      setBulkAssignRowSupervisorId("");
+                    }}
+                    disabled={bulkAssignRowMutation.isPending}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
           <div className="mt-4 overflow-x-auto">
             <table className="min-w-full text-left text-sm">
               <thead className="border-b border-black/10 text-xs uppercase text-neutral-500 dark:border-white/10 dark:text-neutral-400">

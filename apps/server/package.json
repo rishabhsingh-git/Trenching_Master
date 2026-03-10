@@ -15,7 +15,9 @@
     "create:projects-table": "ts-node-dev --transpile-only src/create-projects-table.ts"
   },
   "dependencies": {
+    "@nestjs/bull": "^11.0.4",
     "@nestjs/common": "^10.4.4",
+    "@nestjs/config": "^4.0.3",
     "@nestjs/core": "^10.4.4",
     "@nestjs/jwt": "^10.2.0",
     "@nestjs/passport": "^10.0.3",
@@ -23,13 +25,14 @@
     "@nestjs/typeorm": "^10.0.2",
     "@trenching/integrations": "file:../../packages/integrations",
     "bcryptjs": "^2.4.3",
+    "bull": "^4.16.5",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.14.1",
+    "india-states-districts": "^1.8.0",
     "multer": "^1.4.5-lts.1",
     "passport": "^0.7.0",
     "passport-jwt": "^4.0.1",
     "pg": "^8.12.0",
-    "india-states-districts": "^1.8.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
     "typeorm": "^0.3.20",
@@ -45,4 +48,3 @@
     "typescript": "^5.5.4"
   }
 }
-

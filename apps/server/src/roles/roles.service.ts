@@ -1,4 +1,4 @@
-import { Injectable, ConflictException, NotFoundException } from "@nestjs/common";
+import { Injectable, ConflictException, NotFoundException, ForbiddenException, BadRequestException } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
 import { Role } from "./role.entity";
@@ -22,33 +22,67 @@ export class RolesService {
   ) {}
 
   async ensureDefaults(): Promise<void> {
-    const existing = await this.rolesRepository.find();
-    const existingNames = new Set(existing.map((role) => role.name));
-    const toCreate = DEFAULT_ROLES.filter((role) => {
-      const formattedName = formatRoleName(role.name);
-      return !existingNames.has(formattedName);
-    });
-    
-    if (toCreate.length === 0) {
-      return;
+    try {
+      // Only get non-deleted roles
+      const existing = await this.rolesRepository.find({
+        where: { deletedAt: null }
+      });
+      const existingNames = new Set(existing.map((role) => role.name.toLowerCase()));
+      
+      const toCreate = DEFAULT_ROLES.filter((role) => {
+        const formattedName = formatRoleName(role.name).toLowerCase();
+        return !existingNames.has(formattedName);
+      });
+      
+      if (toCreate.length === 0) {
+        return;
+      }
+      
+      // Create roles one by one to avoid duplicate key errors in case of race conditions
+      for (const role of toCreate) {
+        try {
+          const formattedName = formatRoleName(role.name);
+          
+          // Double-check if role exists (case-insensitive) before creating
+          const existingRole = await this.rolesRepository.findOne({
+            where: { name: formattedName, deletedAt: null }
+          });
+          
+          if (!existingRole) {
+            await this.rolesRepository.save(
+              this.rolesRepository.create({
+                name: formattedName,
+                description: role.description
+              })
+            );
+          }
+        } catch (error: any) {
+          // If it's a duplicate key error, ignore it (role was created by another process)
+          if (error?.code === "23505" || error?.message?.includes("duplicate key")) {
+            console.log(`Role ${role.name} already exists, skipping...`);
+            continue;
+          }
+          // Re-throw other errors
+          throw error;
+        }
+      }
+    } catch (error: any) {
+      // Log error but don't fail module initialization
+      console.error("Error ensuring default roles:", error?.message || error);
     }
-    
-    const rolesToCreate = toCreate.map((role) => 
-      this.rolesRepository.create({
-        name: formatRoleName(role.name), // Format to lowercase with underscores
-        description: role.description
-      })
-    );
-    
-    await this.rolesRepository.save(rolesToCreate);
   }
 
   async create(dto: CreateRoleDto): Promise<Role> {
     if (!validateRoleName(dto.name)) {
-      throw new Error("Invalid role name");
+      throw new BadRequestException("Invalid role name. Role name cannot be empty.");
     }
 
-    const formattedName = formatRoleName(dto.name);
+    let formattedName: string;
+    try {
+      formattedName = formatRoleName(dto.name);
+    } catch (error: any) {
+      throw new BadRequestException(error?.message || "Invalid role name format.");
+    }
     
     // Check if role with this name already exists
     const existing = await this.rolesRepository.findOne({
@@ -59,9 +93,23 @@ export class RolesService {
       throw new ConflictException(`Role with name "${dto.name}" already exists`);
     }
 
+    // Check if Project Head role already exists (case-insensitive)
+    const isProjectHead = formattedName === "project_head" || formattedName === "projecthead";
+    if (isProjectHead) {
+      const existingProjectHead = await this.rolesRepository
+        .createQueryBuilder("role")
+        .where("LOWER(role.name) IN (:...names)", { names: ["project_head", "projecthead"] })
+        .getOne();
+      
+      if (existingProjectHead) {
+        throw new ConflictException("Project Head role already exists. Only one Project Head role is allowed.");
+      }
+    }
+
     const role = this.rolesRepository.create({
       name: formattedName,
-      description: dto.description?.trim() || ""
+      description: dto.description?.trim() || "",
+      hierarchyOrder: dto.hierarchyOrder ?? null
     });
 
     return this.rolesRepository.save(role);
@@ -69,7 +117,7 @@ export class RolesService {
 
   async findAll(): Promise<Role[]> {
     return this.rolesRepository.find({ 
-      order: { name: "ASC" },
+      order: { hierarchyOrder: "ASC", name: "ASC" },
       where: { deletedAt: null }
     });
   }
@@ -96,8 +144,13 @@ export class RolesService {
   async update(id: string, dto: UpdateRoleDto): Promise<Role> {
     const role = await this.findOne(id);
 
+    // Prevent editing super_user role
+    if (role.name.toLowerCase() === "super_user" || role.name.toLowerCase() === "superuser") {
+      throw new ForbiddenException("Super User role cannot be edited");
+    }
+
     if (!validateRoleName(dto.name)) {
-      throw new Error("Invalid role name");
+      throw new BadRequestException("Invalid role name. Role name cannot be empty.");
     }
 
     const formattedName = formatRoleName(dto.name);
@@ -115,6 +168,9 @@ export class RolesService {
 
     role.name = formattedName;
     role.description = dto.description?.trim() || "";
+    if (dto.hierarchyOrder !== undefined) {
+      role.hierarchyOrder = dto.hierarchyOrder;
+    }
 
     return this.rolesRepository.save(role);
   }
@@ -122,14 +178,34 @@ export class RolesService {
   async remove(id: string): Promise<void> {
     const role = await this.findOne(id);
     
-    // Check if any users are using this role
-    const usersWithRole = await this.rolesRepository.manager.query(
+    // Prevent deleting super_user role
+    if (role.name.toLowerCase() === "super_user" || role.name.toLowerCase() === "superuser") {
+      throw new ForbiddenException("Super User role cannot be deleted");
+    }
+    
+    // Check if any active and approved users are using this role
+    // Only prevent deletion if there are active, approved users with this role
+    const activeUsersWithRole = await this.rolesRepository.manager.query(
+      `SELECT COUNT(*) as count FROM users WHERE "roleId" = $1 AND "isActive" = true AND "isApproved" = true AND "deletedAt" IS NULL`,
+      [id]
+    );
+    
+    if (parseInt(activeUsersWithRole[0].count) > 0) {
+      throw new ConflictException(
+        `Cannot delete role that is assigned to ${activeUsersWithRole[0].count} active user(s). Please reassign or deactivate those users first.`
+      );
+    }
+
+    // Also check for any users (even inactive) to warn, but allow deletion
+    const allUsersWithRole = await this.rolesRepository.manager.query(
       `SELECT COUNT(*) as count FROM users WHERE "roleId" = $1 AND "deletedAt" IS NULL`,
       [id]
     );
     
-    if (parseInt(usersWithRole[0].count) > 0) {
-      throw new ConflictException("Cannot delete role that is assigned to users");
+    if (parseInt(allUsersWithRole[0].count) > 0) {
+      // There are inactive/unapproved users with this role, but we'll allow deletion
+      // The role will be soft-deleted, and those users will need to be reassigned
+      console.warn(`Deleting role ${role.name} that is assigned to ${allUsersWithRole[0].count} inactive/unapproved user(s)`);
     }
 
     await this.rolesRepository.softRemove(role);

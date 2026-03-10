@@ -9,5 +9,8 @@ export class Role extends BaseEntity {
 
   @Column({ type: "varchar", default: "" })
   description!: string;
+
+  @Column({ type: "integer", nullable: true })
+  hierarchyOrder!: number | null; // Lower number = higher in hierarchy (1 = top, null = no hierarchy)
 }
 

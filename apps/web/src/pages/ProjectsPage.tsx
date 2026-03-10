@@ -4,9 +4,37 @@ import { Seo } from "@/components/seo/Seo";
 import { Button } from "@/components/ui/Button";
 import { TextInput } from "@/components/ui/TextInput";
 import { Toast } from "@/components/ui/Toast";
+import { ConfirmModal } from "@/components/ui/Modal";
 import { useAuth } from "@/hooks/useAuth";
 import { RoleName } from "@/types/roles";
+import { isSuperUser, isProjectHead } from "@/utils/roleUtils";
 import { listProjects, createProject, updateProject, deleteProject, type Project, type ProjectStatus, type CreateProjectDto, type UpdateProjectDto } from "@/api/projects";
+
+const formatDateDDMonthYYYY = (dateString: string | null | undefined): string => {
+  if (!dateString) return "-";
+  try {
+    const date = new Date(dateString);
+    const day = String(date.getDate()).padStart(2, '0');
+    const monthNames = ["January", "February", "March", "April", "May", "June", 
+                        "July", "August", "September", "October", "November", "December"];
+    const month = monthNames[date.getMonth()];
+    const year = date.getFullYear();
+    return `${day} ${month} ${year}`;
+  } catch {
+    return "-";
+  }
+};
+
+const formatRoleNameForDisplay = (name: string): string => {
+  return name
+    .split("_")
+    .map(word => {
+      if (!word) return "";
+      // First letter uppercase, rest lowercase
+      return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+    })
+    .join(" ");
+};
 
 export default function ProjectsPage() {
   const { user } = useAuth();
@@ -14,15 +42,15 @@ export default function ProjectsPage() {
   const [editingProject, setEditingProject] = useState<Project | null>(null);
   const [toast, setToast] = useState<{ message: string; tone: "success" | "error" | "info" } | null>(null);
   const [showForm, setShowForm] = useState(false);
+  const [deleteModal, setDeleteModal] = useState<{ isOpen: boolean; projectId: string }>({ isOpen: false, projectId: "" });
   
-  const canChangeStatus = user?.role === RoleName.SuperUser || user?.role === RoleName.ProjectHead;
+  const canChangeStatus = isSuperUser(user?.role) || isProjectHead(user?.role);
   
-  const [formData, setFormData] = useState<Partial<CreateProjectDto>>({
+  const [formData, setFormData] = useState<Partial<CreateProjectDto & { status?: ProjectStatus }>>({
     projectName: "",
     projectType: "",
     ownerOrganization: "",
-    startDate: "",
-    status: "active"
+    status: "active" // Only used for editing, not sent when creating
   });
 
   const projectsQuery = useQuery({
@@ -42,8 +70,13 @@ export default function ProjectsPage() {
       resetForm();
       setToast({ message: "Project created successfully.", tone: "success" });
     },
-    onError: () => {
-      setToast({ message: "Failed to create project. Please try again.", tone: "error" });
+    onError: (error: any) => {
+      console.error("Create project error:", error);
+      const errorMessage = error?.response?.data?.message || 
+                          error?.response?.data?.error || 
+                          error?.message || 
+                          "Failed to create project. Please try again.";
+      setToast({ message: errorMessage, tone: "error" });
     }
   });
 
@@ -77,7 +110,6 @@ export default function ProjectsPage() {
       projectName: "",
       projectType: "",
       ownerOrganization: "",
-      startDate: "",
       status: "active"
     });
   };
@@ -88,20 +120,42 @@ export default function ProjectsPage() {
       return;
     }
 
-    const submitData = { ...formData };
-    
-    // If status is being changed to completed and no endDate is set, set it to today
-    if (editingProject && submitData.status === "completed" && !submitData.endDate && editingProject.status !== "completed") {
-      submitData.endDate = new Date().toISOString().split("T")[0];
-    }
-
     if (editingProject) {
+      // For updates, include status if user can change it
+      const submitData: UpdateProjectDto = {
+        projectName: formData.projectName,
+        projectType: formData.projectType,
+        ownerOrganization: formData.ownerOrganization,
+      };
+      
+      // Only include status if user can change it
+      if (canChangeStatus && formData.status) {
+        submitData.status = formData.status;
+      }
+      
+      // If status is being changed to completed and no endDate is set, set it to today
+      if (submitData.status === "completed" && !submitData.endDate && editingProject.status !== "completed") {
+        submitData.endDate = new Date().toISOString().split("T")[0];
+      }
+      
       updateMutation.mutate({
         id: editingProject.id,
         dto: submitData
       });
     } else {
-      createMutation.mutate(submitData as CreateProjectDto);
+      // For creation, don't include status (it defaults to active on backend)
+      // Explicitly create object without status to avoid validation errors
+      const submitData: CreateProjectDto = {
+        projectName: formData.projectName!,
+        projectType: formData.projectType!,
+      };
+      
+      // Only include optional fields if they have values
+      if (formData.ownerOrganization) {
+        submitData.ownerOrganization = formData.ownerOrganization;
+      }
+      
+      createMutation.mutate(submitData);
     }
   };
 
@@ -111,16 +165,13 @@ export default function ProjectsPage() {
       projectName: project.projectName,
       projectType: project.projectType,
       ownerOrganization: project.ownerOrganization || "",
-      startDate: project.startDate ? project.startDate.split("T")[0] : "",
       status: project.status
     });
     setShowForm(true);
   };
 
   const handleDelete = (id: string) => {
-    if (window.confirm("Are you sure you want to delete this project?")) {
-      deleteMutation.mutate(id);
-    }
+    setDeleteModal({ isOpen: true, projectId: id });
   };
 
   useEffect(() => {
@@ -184,12 +235,6 @@ export default function ProjectsPage() {
                 value={formData.ownerOrganization || ""}
                 onChange={(e) => setFormData(prev => ({ ...prev, ownerOrganization: e.target.value }))}
               />
-              <TextInput
-                label="Start Date"
-                type="date"
-                value={formData.startDate || ""}
-                onChange={(e) => setFormData(prev => ({ ...prev, startDate: e.target.value }))}
-              />
               {canChangeStatus && editingProject && (
                 <div className="space-y-1">
                   <label className="text-sm font-medium text-black dark:text-white">Status</label>
@@ -245,7 +290,6 @@ export default function ProjectsPage() {
                   <th className="px-4 py-3 text-left font-semibold">Owner Organization</th>
                   <th className="px-4 py-3 text-left font-semibold">Start Date</th>
                   <th className="px-4 py-3 text-left font-semibold">End Date</th>
-                  <th className="px-4 py-3 text-left font-semibold">Created At</th>
                   <th className="px-4 py-3 text-left font-semibold">Created By</th>
                   <th className="px-4 py-3 text-left font-semibold">Actions</th>
                 </tr>
@@ -269,18 +313,26 @@ export default function ProjectsPage() {
                       </span>
                     </td>
                     <td className="px-4 py-3">{project.ownerOrganization || "-"}</td>
-                    <td className="px-4 py-3">{project.startDate ? new Date(project.startDate).toLocaleDateString() : "-"}</td>
+                    <td className="px-4 py-3">
+                      {formatDateDDMonthYYYY(project.startDate || project.createdAt)}
+                    </td>
                     <td className="px-4 py-3">
                       {project.status === "completed" 
-                        ? (project.endDate 
-                          ? new Date(project.endDate).toLocaleDateString() 
-                          : project.updatedAt 
-                          ? new Date(project.updatedAt).toLocaleDateString() 
-                          : "-")
+                        ? formatDateDDMonthYYYY(project.endDate || project.updatedAt)
                         : "-"}
                     </td>
-                    <td className="px-4 py-3">{project.createdAt ? new Date(project.createdAt).toLocaleDateString() : "-"}</td>
-                    <td className="px-4 py-3">{project.createdBy?.username || "-"}</td>
+                    <td className="px-4 py-3">
+                      {project.createdBy ? (
+                        <div>
+                          <div>{project.createdBy.username}</div>
+                          {project.createdBy.role && (
+                            <div className="text-xs text-neutral-500 dark:text-neutral-400">
+                              ({formatRoleNameForDisplay(project.createdBy.role.name)})
+                            </div>
+                          )}
+                        </div>
+                      ) : "-"}
+                    </td>
                     <td className="px-4 py-3">
                       <div className="flex gap-2">
                         <Button variant="secondary" onClick={() => handleEdit(project)}>
@@ -303,6 +355,22 @@ export default function ProjectsPage() {
           <p className="text-sm text-neutral-600 dark:text-neutral-300">No projects found.</p>
         )}
       </div>
+
+      {/* Delete Project Modal */}
+      <ConfirmModal
+        isOpen={deleteModal.isOpen}
+        onClose={() => setDeleteModal({ isOpen: false, projectId: "" })}
+        onConfirm={() => {
+          deleteMutation.mutate(deleteModal.projectId);
+          setDeleteModal({ isOpen: false, projectId: "" });
+        }}
+        title="Delete Project"
+        message="Are you sure you want to delete this project? This action cannot be undone."
+        confirmText="Delete"
+        cancelText="Cancel"
+        variant="danger"
+        isLoading={deleteMutation.isPending}
+      />
     </div>
   );
 }

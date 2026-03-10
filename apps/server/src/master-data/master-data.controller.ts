@@ -26,7 +26,23 @@ export class MasterDataController {
     RoleName.Supervisor
   )
   async list(@Query("stateId") stateId?: string, @Query("districtId") districtId?: string) {
-    return this.masterDataService.findAll(stateId, districtId);
+    console.log(`[MasterDataController.list] Request received with stateId: ${stateId}, districtId: ${districtId}`);
+    const records = await this.masterDataService.findAll(stateId, districtId);
+    
+    // Log the data being returned
+    console.log(`[MasterDataController.list] Returning ${records.length} records`);
+    records.forEach((record, index) => {
+      if (record.supervisorAssignments && record.supervisorAssignments.length > 0) {
+        console.log(`[MasterDataController.list] Record ${index} supervisor assignments before serialization:`, 
+          record.supervisorAssignments.map(a => ({
+            supervisorId: a.supervisorId,
+            supervisor: a.supervisor ? { id: a.supervisor.id, name: `${a.supervisor.firstName} ${a.supervisor.lastName}` } : null
+          }))
+        );
+      }
+    });
+    
+    return records;
   }
 
   @Post()
@@ -176,6 +192,101 @@ export class MasterDataController {
       before: before as unknown as Record<string, unknown>
     });
     return { id };
+  }
+
+  @Get("supervisors")
+  @Roles(
+    RoleName.SuperUser,
+    RoleName.ProjectHead,
+    RoleName.ProjectManager,
+    RoleName.DistrictManager
+  )
+  async getSupervisors(@Query("stateId") stateId: string) {
+    console.log(`[getSupervisors Controller] Received stateId: ${stateId}`);
+    if (!stateId) {
+      console.warn(`[getSupervisors Controller] No stateId provided, returning empty array`);
+      return [];
+    }
+    const result = await this.masterDataService.getSupervisorsByState(stateId);
+    console.log(`[getSupervisors Controller] Returning ${result.length} supervisors`);
+    return result;
+  }
+
+  @Patch(":id/assign")
+  @Roles(
+    RoleName.SuperUser,
+    RoleName.ProjectHead,
+    RoleName.ProjectManager,
+    RoleName.DistrictManager
+  )
+  async assignToSupervisor(
+    @Req() req: { user: RequestUser },
+    @Param("id") id: string,
+    @Body("supervisorId") supervisorId: string
+  ) {
+    const before = await this.masterDataService.findOne(id);
+    const updated = await this.masterDataService.assignToSupervisor(id, supervisorId);
+    await this.auditLogService.log({
+      entityName: "PanchayatPopMaster",
+      entityId: id,
+      action: AuditAction.Update,
+      actorId: req.user.id,
+      before: before as unknown as Record<string, unknown>,
+      after: updated as unknown as Record<string, unknown>
+    });
+    return updated;
+  }
+
+  @Delete(":id/assign/:supervisorId")
+  @Roles(
+    RoleName.SuperUser,
+    RoleName.ProjectHead,
+    RoleName.ProjectManager,
+    RoleName.DistrictManager
+  )
+  async removeSupervisorAssignment(
+    @Req() req: { user: RequestUser },
+    @Param("id") id: string,
+    @Param("supervisorId") supervisorId: string
+  ) {
+    const before = await this.masterDataService.findOne(id);
+    const updated = await this.masterDataService.removeSupervisorAssignment(id, supervisorId);
+    await this.auditLogService.log({
+      entityName: "PanchayatPopMaster",
+      entityId: id,
+      action: AuditAction.Update,
+      actorId: req.user.id,
+      before: before as unknown as Record<string, unknown>,
+      after: updated as unknown as Record<string, unknown>
+    });
+    return updated;
+  }
+
+  @Get("assigned-to-me")
+  @Roles(RoleName.Supervisor)
+  async getAssignedToMe(@Req() req: { user: RequestUser }) {
+    console.log(`[MasterDataController] ========== getAssignedToMe START ==========`);
+    console.log(`[MasterDataController] User details:`, {
+      id: req.user.id,
+      email: req.user.email,
+      role: req.user.role,
+      firstName: req.user.firstName,
+      lastName: req.user.lastName
+    });
+    
+    const result = await this.masterDataService.findAssignedToSupervisor(req.user.id);
+    
+    console.log(`[MasterDataController] Returning ${result.length} records to supervisor`);
+    const targetUniqueId = "00642201";
+    const hasTarget = result.some(r => r.uniqueId === targetUniqueId);
+    if (hasTarget) {
+      console.log(`[MasterDataController] ✓✓✓ TARGET UNIQUE ID ${targetUniqueId} IS IN RESPONSE ✓✓✓`);
+    } else {
+      console.log(`[MasterDataController] ⚠️ WARNING: Target unique ID ${targetUniqueId} NOT IN RESPONSE`);
+      console.log(`[MasterDataController] Response unique IDs: ${result.map(r => r.uniqueId).join(', ')}`);
+    }
+    console.log(`[MasterDataController] ========== getAssignedToMe END ==========`);
+    return result;
   }
 }
 

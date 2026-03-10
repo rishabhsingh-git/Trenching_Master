@@ -152,6 +152,10 @@ export class UpdateRightOfWaySurveyDto {
 
   @IsString()
   @IsOptional()
+  districtManagerComments?: string;
+
+  @IsString()
+  @IsOptional()
   projectManagerComments?: string;
 
   @IsString()
@@ -161,6 +165,30 @@ export class UpdateRightOfWaySurveyDto {
   @IsEnum(SurveyStatus)
   @IsOptional()
   status?: SurveyStatus;
+
+  @IsBoolean()
+  @IsOptional()
+  districtManagerApproved?: boolean;
+
+  @IsUUID()
+  @IsOptional()
+  districtManagerVerifiedById?: string;
+
+  @IsBoolean()
+  @IsOptional()
+  projectManagerApproved?: boolean;
+
+  @IsUUID()
+  @IsOptional()
+  projectManagerVerifiedById?: string;
+
+  @IsBoolean()
+  @IsOptional()
+  projectHeadApproved?: boolean;
+
+  @IsUUID()
+  @IsOptional()
+  projectHeadVerifiedById?: string;
 
   @ValidateNested()
   @Type(() => RightOfWaySurveyDataDto)

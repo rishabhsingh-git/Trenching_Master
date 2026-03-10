@@ -1,15 +1,18 @@
 import { useState, useEffect, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { Seo } from "@/components/seo/Seo";
 import { Button } from "@/components/ui/Button";
 import { TextInput } from "@/components/ui/TextInput";
 import { Toggle } from "@/components/ui/Toggle";
 import { Toast } from "@/components/ui/Toast";
+import { ConfirmModal } from "@/components/ui/Modal";
 import { useAuth } from "@/hooks/useAuth";
 import { RoleName } from "@/types/roles";
+import { isSuperUser, isProjectHead, isProjectManager, isDistrictManager, isSupervisor } from "@/utils/roleUtils";
 import { listStates } from "@/api/states";
 import { listDistricts } from "@/api/districts";
-import { listRightOfWayMaster } from "@/api/masterData";
+import { listRightOfWayMaster, getAssignedRightOfWayRecords } from "@/api/masterData";
 import {
   listRightOfWaySurveys,
   createRightOfWaySurvey,
@@ -33,6 +36,9 @@ export default function RightOfWayPage() {
   const [trenchId, setTrenchId] = useState<string>("");
   const [fromGpName, setFromGpName] = useState<string>("");
   const [toGpName, setToGpName] = useState<string>("");
+  const [selectedMasterId, setSelectedMasterId] = useState<string>("");
+  const [activeTab, setActiveTab] = useState<"create" | "surveys">("create");
+  const [selectedSurvey, setSelectedSurvey] = useState<RightOfWaySurvey | null>(null);
 
   // Form data
   const [formData, setFormData] = useState<Partial<CreateRightOfWaySurveyDto>>({
@@ -42,11 +48,17 @@ export default function RightOfWayPage() {
     surveyData: {}
   });
 
-  const isStateLocked = Boolean(user?.stateId) && user?.role !== RoleName.SuperUser;
-  const effectiveStateId = isStateLocked ? user?.stateId ?? stateId : stateId;
-  const canEdit = user?.role === RoleName.ProjectHead || user?.role === RoleName.ProjectManager || user?.role === RoleName.SuperUser;
-  const canDelete = user?.role === RoleName.ProjectHead || user?.role === RoleName.ProjectManager || user?.role === RoleName.SuperUser;
-  const canVerify = user?.role === RoleName.DistrictManager || user?.role === RoleName.ProjectManager || user?.role === RoleName.ProjectHead;
+  // Use utility functions for case-insensitive role comparison
+  const isSupervisorUser = isSupervisor(user?.role);
+  
+  const isStateLocked = Boolean(user?.stateId) && !isSuperUser(user?.role);
+  // For supervisors with selected master record, use the record's state; otherwise use locked state or selected state
+  const effectiveStateId = isSupervisorUser && selectedMasterId && stateId 
+    ? stateId 
+    : (isStateLocked ? user?.stateId ?? stateId : stateId);
+  const canEdit = isProjectHead(user?.role) || isProjectManager(user?.role) || isSuperUser(user?.role);
+  const canDelete = isProjectHead(user?.role) || isProjectManager(user?.role) || isSuperUser(user?.role);
+  const canVerify = isDistrictManager(user?.role) || isProjectManager(user?.role) || isProjectHead(user?.role);
 
   const statesQuery = useQuery({
     queryKey: ["states"],
@@ -60,7 +72,7 @@ export default function RightOfWayPage() {
   const districtsQuery = useQuery({
     queryKey: ["districts", effectiveStateId ?? "none"],
     queryFn: () => listDistricts(effectiveStateId || undefined),
-    enabled: Boolean(effectiveStateId),
+    enabled: Boolean(effectiveStateId) && !(isSupervisorUser && selectedMasterId), // Don't fetch for supervisors with selected record
     retry: 1,
     onError: (error) => {
       console.error("Error loading districts:", error);
@@ -68,15 +80,32 @@ export default function RightOfWayPage() {
   });
 
   // Get master data for dropdowns
+  // For supervisors, fetch only assigned records; for others, fetch all records
   const masterDataQuery = useQuery({
-    queryKey: ["right-of-way-master", effectiveStateId ?? "none", districtId ?? "all"],
-    queryFn: () => listRightOfWayMaster(effectiveStateId, districtId || undefined),
-    enabled: Boolean(effectiveStateId),
+    queryKey: isSupervisorUser 
+      ? ["supervisor-assigned-row-master", user?.id]
+      : ["right-of-way-master", effectiveStateId ?? "none", districtId ?? "all"],
+    queryFn: isSupervisorUser
+      ? async () => {
+          console.log("[RightOfWayPage] Fetching assigned ROW records for supervisor:", user?.id);
+          return getAssignedRightOfWayRecords();
+        }
+      : () => listRightOfWayMaster(effectiveStateId, districtId || undefined),
+    enabled: isSupervisorUser ? Boolean(user?.id) : Boolean(effectiveStateId),
     retry: 1,
     onError: (error) => {
       console.error("Error loading master data:", error);
     }
   });
+
+  // Compute assigned records for supervisors
+  const assignedRecords = useMemo(() => {
+    if (!isSupervisorUser || !masterDataQuery.data) return [];
+    return masterDataQuery.data.map(record => ({
+      id: record.id,
+      record
+    }));
+  }, [isSupervisorUser, masterDataQuery.data]);
 
   // Get unique values from master data
   const uniqueSpanIds = useMemo(() => {
@@ -104,9 +133,9 @@ export default function RightOfWayPage() {
   }, [masterDataQuery.data]);
 
   const surveysQuery = useQuery({
-    queryKey: ["right-of-way-surveys", effectiveStateId ?? "none", districtId ?? "all"],
-    queryFn: () => listRightOfWaySurveys(effectiveStateId || undefined, districtId || undefined),
-    enabled: Boolean(effectiveStateId),
+    queryKey: ["right-of-way-surveys", effectiveStateId ?? "none", districtId ?? "all", isSupervisorUser ? user?.id : undefined],
+    queryFn: () => listRightOfWaySurveys(effectiveStateId || undefined, districtId || undefined, isSupervisorUser ? user?.id : undefined),
+    enabled: Boolean(effectiveStateId) && !(isSupervisorUser && selectedMasterId), // Don't fetch for supervisors with selected record
     retry: 1,
     onError: (error) => {
       console.error("Error loading surveys:", error);
@@ -254,11 +283,64 @@ export default function RightOfWayPage() {
     }
   };
 
+  // Derive contact information from user
+  const contactDisplayName = useMemo(() => {
+    const name = (user?.firstName && user?.lastName
+      ? `${user.firstName} ${user.lastName}`.trim()
+      : user?.firstName || user?.username) || "";
+    return name;
+  }, [user?.firstName, user?.lastName, user?.username]);
+
+  const contactDisplayPhone = useMemo(() => {
+    return user?.phone || "";
+  }, [user?.phone]);
+
   useEffect(() => {
-    if (user?.stateId) {
+    // Only auto-set state if not a supervisor (supervisors get state from assigned records)
+    if (user?.stateId && !isSupervisorUser) {
       setStateId(user.stateId);
     }
-  }, [user?.stateId]);
+  }, [user?.stateId, isSupervisorUser]);
+
+  // For supervisors: Auto-select first assigned record if only one exists
+  useEffect(() => {
+    if (isSupervisorUser && assignedRecords.length === 1 && !selectedMasterId && assignedRecords[0]?.record) {
+      const firstRecord = assignedRecords[0];
+      const record = firstRecord.record;
+      setSelectedMasterId(firstRecord.id);
+      setStateId(record.stateId || "");
+      setDistrictId(record.districtId || "");
+      setSpanId(record.spanId || "");
+      setTrenchId(record.trenchId || "");
+      setFromGpName(record.fromGpName || "");
+      setToGpName(record.toGpName || "");
+      setFormData(prev => ({
+        ...prev,
+        contactName: contactDisplayName,
+        contactPhone: contactDisplayPhone
+      }));
+    }
+  }, [isSupervisorUser, assignedRecords, selectedMasterId, contactDisplayName, contactDisplayPhone]);
+
+  // Auto-populate form when a record is selected
+  useEffect(() => {
+    if (isSupervisorUser && selectedMasterId) {
+      const selectedRecord = masterDataQuery.data?.find(r => r.id === selectedMasterId);
+      if (selectedRecord) {
+        setStateId(selectedRecord.stateId || "");
+        setDistrictId(selectedRecord.districtId || "");
+        setSpanId(selectedRecord.spanId || "");
+        setTrenchId(selectedRecord.trenchId || "");
+        setFromGpName(selectedRecord.fromGpName || "");
+        setToGpName(selectedRecord.toGpName || "");
+        setFormData(prev => ({
+          ...prev,
+          contactName: contactDisplayName,
+          contactPhone: contactDisplayPhone
+        }));
+      }
+    }
+  }, [isSupervisorUser, selectedMasterId, masterDataQuery.data, contactDisplayName, contactDisplayPhone]);
 
   useEffect(() => {
     if (!toast) return;
@@ -309,6 +391,43 @@ export default function RightOfWayPage() {
         )}
       </div>
 
+      {/* Tabs */}
+      <div className="flex items-center gap-2 rounded-full bg-neutral-100 p-1 shadow-sm dark:bg-neutral-900">
+        <Button
+          type="button"
+          variant={activeTab === "create" ? "primary" : "secondary"}
+          className={`min-w-[150px] px-6 py-3 text-base ${
+            activeTab === "create" ? "shadow-sm" : "opacity-70"
+          }`}
+          onClick={() => setActiveTab("create")}
+        >
+          Create Survey
+        </Button>
+        <Button
+          type="button"
+          variant={activeTab === "surveys" ? "primary" : "secondary"}
+          className={`min-w-[150px] px-6 py-3 text-base ${
+            activeTab === "surveys" ? "shadow-sm" : "opacity-70"
+          }`}
+          onClick={() => setActiveTab("surveys")}
+        >
+          Surveys ({surveysQuery.data?.length || 0})
+        </Button>
+        {(isDistrictManager(user?.role) || isProjectManager(user?.role) || isProjectHead(user?.role)) && (
+          <Link to="/right-of-way-approval">
+            <Button
+              type="button"
+              variant="secondary"
+              className="min-w-[150px] px-6 py-3 text-base opacity-70"
+            >
+              Survey Approval
+            </Button>
+          </Link>
+        )}
+      </div>
+
+      {/* Create Survey Tab */}
+      {activeTab === "create" && (
       <div className="rounded-3xl border border-black/10 bg-white p-6 dark:border-white/10 dark:bg-black">
         <div className="flex items-center justify-between mb-6">
           <h2 className="text-lg font-semibold">
@@ -325,6 +444,77 @@ export default function RightOfWayPage() {
           )}
 
           <div className="space-y-6">
+            {/* For Supervisors: Show assigned records selector */}
+            {isSupervisorUser && (
+              <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 dark:border-blue-800 dark:bg-blue-900/20">
+                <h3 className="text-base font-semibold mb-3 text-blue-900 dark:text-blue-100">
+                  My Assigned Areas
+                </h3>
+                {masterDataQuery.isLoading ? (
+                  <p className="text-sm text-blue-700 dark:text-blue-300">Loading assigned areas...</p>
+                ) : masterDataQuery.isError ? (
+                  <div className="rounded-xl border border-red-200 bg-red-50 p-4 dark:border-red-800 dark:bg-red-900/20">
+                    <p className="text-sm text-red-700 dark:text-red-300">
+                      Error loading assigned areas. Please try again.
+                    </p>
+                  </div>
+                ) : assignedRecords.length > 0 ? (
+                  <div className="space-y-1">
+                    <label className="text-sm font-medium text-blue-900 dark:text-blue-100">
+                      Assigned Span/Trench/GP
+                    </label>
+                    <select
+                      className="w-full rounded-xl border border-blue-300 bg-white px-3 py-2 text-sm text-black outline-none transition focus:ring-2 focus:ring-blue-500 dark:border-blue-700 dark:bg-black dark:text-white dark:focus:ring-blue-400"
+                      value={selectedMasterId || ""}
+                      onChange={(e) => {
+                        const selectedId = e.target.value;
+                        const selected = assignedRecords.find(r => r.id === selectedId);
+                        if (selected && selected.record) {
+                          const record = selected.record;
+                          setSelectedMasterId(selectedId);
+                          setStateId(record.stateId || "");
+                          setDistrictId(record.districtId || "");
+                          setSpanId(record.spanId || "");
+                          setTrenchId(record.trenchId || "");
+                          setFromGpName(record.fromGpName || "");
+                          setToGpName(record.toGpName || "");
+                          setFormData(prev => ({
+                            ...prev,
+                            contactName: contactDisplayName,
+                            contactPhone: contactDisplayPhone
+                          }));
+                        } else {
+                          setSelectedMasterId("");
+                          setStateId("");
+                          setDistrictId("");
+                          setSpanId("");
+                          setTrenchId("");
+                          setFromGpName("");
+                          setToGpName("");
+                        }
+                      }}
+                    >
+                      <option value="">Select an assigned area</option>
+                      {assignedRecords.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.record.spanId} - {item.record.fromGpName} to {item.record.toGpName}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="text-xs text-blue-700 dark:text-blue-300 mt-1">
+                      {assignedRecords.length} assigned area{assignedRecords.length !== 1 ? 's' : ''} available
+                    </p>
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 dark:border-amber-800 dark:bg-amber-900/20">
+                    <p className="text-sm text-amber-700 dark:text-amber-300">
+                      No areas assigned to you yet. Please contact your District Manager.
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Dropdown Fields Section */}
             <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
               <div className="space-y-1">
@@ -339,8 +529,9 @@ export default function RightOfWayPage() {
                     setTrenchId("");
                     setFromGpName("");
                     setToGpName("");
+                    setSelectedMasterId("");
                   }}
-                  disabled={isStateLocked}
+                  disabled={isStateLocked || (isSupervisorUser && selectedMasterId)}
                 >
                   <option value="">Select a state</option>
                   {statesQuery.data?.map((state) => (
@@ -362,8 +553,9 @@ export default function RightOfWayPage() {
                     setTrenchId("");
                     setFromGpName("");
                     setToGpName("");
+                    setSelectedMasterId("");
                   }}
-                  disabled={!stateId}
+                  disabled={!stateId || (isSupervisorUser && selectedMasterId)}
                 >
                   <option value="">Select a district</option>
                   {districtsQuery.data?.map((district) => (
@@ -380,7 +572,7 @@ export default function RightOfWayPage() {
                   className="w-full rounded-xl border border-black bg-white px-3 py-2 text-sm text-black outline-none transition focus:ring-2 focus:ring-black disabled:cursor-not-allowed disabled:bg-neutral-100 dark:border-white dark:bg-black dark:text-white dark:focus:ring-white dark:disabled:bg-neutral-900"
                   value={spanId}
                   onChange={(e) => setSpanId(e.target.value)}
-                  disabled={!districtId}
+                  disabled={!districtId || (isSupervisorUser && selectedMasterId)}
                 >
                   <option value="">Select Span ID</option>
                   {uniqueSpanIds.map((span) => (
@@ -397,7 +589,7 @@ export default function RightOfWayPage() {
                   className="w-full rounded-xl border border-black bg-white px-3 py-2 text-sm text-black outline-none transition focus:ring-2 focus:ring-black disabled:cursor-not-allowed disabled:bg-neutral-100 dark:border-white dark:bg-black dark:text-white dark:focus:ring-white dark:disabled:bg-neutral-900"
                   value={trenchId}
                   onChange={(e) => setTrenchId(e.target.value)}
-                  disabled={!districtId}
+                  disabled={!districtId || (isSupervisorUser && selectedMasterId)}
                 >
                   <option value="">Select Trench ID</option>
                   {uniqueTrenchIds.map((trench) => (
@@ -414,7 +606,7 @@ export default function RightOfWayPage() {
                   className="w-full rounded-xl border border-black bg-white px-3 py-2 text-sm text-black outline-none transition focus:ring-2 focus:ring-black disabled:cursor-not-allowed disabled:bg-neutral-100 dark:border-white dark:bg-black dark:text-white dark:focus:ring-white dark:disabled:bg-neutral-900"
                   value={fromGpName}
                   onChange={(e) => setFromGpName(e.target.value)}
-                  disabled={!districtId}
+                  disabled={!districtId || (isSupervisorUser && selectedMasterId)}
                 >
                   <option value="">Select From GP</option>
                   {uniqueFromGpNames.map((gp) => (
@@ -431,7 +623,7 @@ export default function RightOfWayPage() {
                   className="w-full rounded-xl border border-black bg-white px-3 py-2 text-sm text-black outline-none transition focus:ring-2 focus:ring-black disabled:cursor-not-allowed disabled:bg-neutral-100 dark:border-white dark:bg-black dark:text-white dark:focus:ring-white dark:disabled:bg-neutral-900"
                   value={toGpName}
                   onChange={(e) => setToGpName(e.target.value)}
-                  disabled={!districtId}
+                  disabled={!districtId || (isSupervisorUser && selectedMasterId)}
                 >
                   <option value="">Select To GP</option>
                   {uniqueToGpNames.map((gp) => (
@@ -639,8 +831,10 @@ export default function RightOfWayPage() {
             </div>
           </div>
         </div>
+      )}
 
-      {/* Surveys List */}
+      {/* Surveys Tab */}
+      {activeTab === "surveys" && (
       <div className="rounded-3xl border border-black/10 bg-white p-6 dark:border-white/10 dark:bg-black">
           <h2 className="text-lg font-semibold mb-4">Surveys</h2>
           {surveysQuery.isLoading ? (
@@ -696,6 +890,7 @@ export default function RightOfWayPage() {
             <p className="text-sm text-neutral-600 dark:text-neutral-300">No surveys found.</p>
           )}
         </div>
+      )}
     </div>
   );
 }

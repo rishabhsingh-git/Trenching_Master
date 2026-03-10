@@ -44,6 +44,9 @@ export class PanchayatPopSurvey extends BaseEntity {
   @Column({ type: "text", nullable: true })
   projectHeadComments?: string | null;
 
+  @Column({ type: "text", nullable: true })
+  districtManagerComments?: string | null;
+
   @Column({ type: "uuid", nullable: true })
   districtManagerVerifiedById?: string | null;
 
@@ -86,6 +89,26 @@ export class PanchayatPopSurvey extends BaseEntity {
   @ManyToOne(() => User, { nullable: true })
   @JoinColumn({ name: "verifiedById" })
   verifiedBy?: User | null;
+
+  @Column({ type: "uuid", nullable: true })
+  rejectedById?: string | null;
+
+  @ManyToOne(() => User, { nullable: true })
+  @JoinColumn({ name: "rejectedById" })
+  rejectedBy?: User | null;
+
+  @Column({ type: "timestamptz", nullable: true })
+  rejectedAt?: Date | null;
+
+  // Boolean approval fields - explicitly set column names to match database (quoted for PostgreSQL case sensitivity)
+  @Column({ type: "boolean", default: false, nullable: false, name: "districtManagerApproved" })
+  districtManagerApproved!: boolean;
+
+  @Column({ type: "boolean", default: false, nullable: false, name: "projectManagerApproved" })
+  projectManagerApproved!: boolean;
+
+  @Column({ type: "boolean", default: false, nullable: false, name: "projectHeadApproved" })
+  projectHeadApproved!: boolean;
 
   // Store all survey data fields in JSONB for flexibility
   @Column({ type: "jsonb", nullable: true })

@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ForbiddenException } from "@nestjs/common";
+import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
 import { Project } from "./project.entity";
@@ -6,15 +6,27 @@ import { CreateProjectDto, UpdateProjectDto } from "./project.dto";
 import { ProjectStatus } from "./project-status.enum";
 import { RequestUser } from "../common/types/request-user";
 import { RoleName } from "../common/enums/role.enum";
+import { User } from "../users/user.entity";
 
 @Injectable()
 export class ProjectService {
   constructor(
     @InjectRepository(Project)
-    private readonly projectRepository: Repository<Project>
+    private readonly projectRepository: Repository<Project>,
+    @InjectRepository(User)
+    private readonly userRepository: Repository<User>
   ) {}
 
   async create(dto: CreateProjectDto, user: RequestUser): Promise<Project> {
+    // Verify that the user exists in the database
+    const creator = await this.userRepository.findOne({
+      where: { id: user.id }
+    });
+    
+    if (!creator) {
+      throw new BadRequestException("User not found. Cannot create project.");
+    }
+    
     // Generate project code based on project type
     const projectCode = this.generateProjectCode(dto.projectType);
     
@@ -23,7 +35,8 @@ export class ProjectService {
       projectCode,
       status: ProjectStatus.Active, // Default status is active
       createdById: user.id,
-      startDate: dto.startDate ? new Date(dto.startDate) : null,
+      // startDate will default to createdAt (handled by database or use current date)
+      startDate: dto.startDate ? new Date(dto.startDate) : new Date(), // Use current date as default
       endDate: dto.endDate ? new Date(dto.endDate) : null
     });
     return this.projectRepository.save(project);
@@ -41,7 +54,7 @@ export class ProjectService {
 
   async findAll(): Promise<Project[]> {
     return this.projectRepository.find({
-      relations: ["createdBy"],
+      relations: ["createdBy", "createdBy.role"],
       order: { createdAt: "DESC" }
     });
   }
@@ -49,7 +62,7 @@ export class ProjectService {
   async findOne(id: string): Promise<Project> {
     const project = await this.projectRepository.findOne({
       where: { id },
-      relations: ["createdBy"]
+      relations: ["createdBy", "createdBy.role"]
     });
     if (!project) {
       throw new NotFoundException("Project not found");

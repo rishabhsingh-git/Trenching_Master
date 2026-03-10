@@ -10,6 +10,7 @@ import { PanchayatPopMaster } from "./master-data/panchayat-pop-master.entity";
 import { MasterDataExtra } from "./master-data/master-data-extra.entity";
 import { PanchayatPopSurvey } from "./panchayat-pop/panchayat-pop.entity";
 import { RightOfWaySurvey } from "./right-of-way/right-of-way.entity";
+import { RightOfWayMaster } from "./right-of-way/right-of-way-master.entity";
 import { AuditLog } from "./audit-log/audit-log.entity";
 import { Project } from "./projects/project.entity";
 
@@ -48,6 +49,7 @@ export const AppDataSource = new DataSource({
     MasterDataExtra,
     PanchayatPopSurvey,
     RightOfWaySurvey,
+    RightOfWayMaster,
     AuditLog,
     Project
   ],

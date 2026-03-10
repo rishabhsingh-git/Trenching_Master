@@ -12,7 +12,7 @@ export class DistrictsController {
   constructor(private readonly districtsService: DistrictsService) {}
 
   @Get()
-  @Roles(RoleName.SuperUser, RoleName.ProjectHead, RoleName.ProjectManager, RoleName.DistrictManager)
+  @Roles(RoleName.SuperUser, RoleName.ProjectHead, RoleName.ProjectManager, RoleName.DistrictManager, RoleName.Supervisor)
   async listDistricts(@Req() req: { user: RequestUser }, @Query("stateId") stateId?: string) {
     const actor = req.user;
     const scopedStateId =

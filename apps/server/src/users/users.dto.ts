@@ -1,4 +1,4 @@
-import { IsBoolean, IsEmail, IsOptional, IsString, IsUUID, Length, MinLength } from "class-validator";
+import { IsBoolean, IsEmail, IsNotEmpty, IsOptional, IsString, IsUUID, Length, MinLength, Matches } from "class-validator";
 
 export class CreateUserDto {
   @IsString()
@@ -14,11 +14,18 @@ export class CreateUserDto {
   lastName!: string;
 
   @IsEmail()
-  email!: string;
+  @IsOptional()
+  email?: string;
 
   @IsString()
-  @IsOptional()
-  phone?: string;
+  @IsNotEmpty({ message: "Phone number is required" })
+  @Length(10, 10, { message: "Phone number must be exactly 10 digits" })
+  @Matches(/^\d{10}$/, { message: "Phone number must contain only digits" })
+  phone!: string;
+
+  @IsString()
+  @IsNotEmpty({ message: "Phone verification token is required" })
+  phoneVerificationToken!: string;
 
   @IsString()
   @MinLength(8)
@@ -29,11 +36,29 @@ export class CreateUserDto {
 
   @IsUUID()
   @IsOptional()
+  projectId?: string;
+
+  @IsUUID()
+  @IsOptional()
   stateId?: string;
 
   @IsUUID()
   @IsOptional()
   districtId?: string;
+
+  // District Manager assignments
+  // Accept as strings (validated as UUIDs later when creating assignments)
+  @IsString({ each: true })
+  @IsOptional()
+  districtAssignments?: string[];
+
+  @IsString({ each: true })
+  @IsOptional()
+  blockAssignments?: string[];
+
+  @IsString({ each: true })
+  @IsOptional()
+  panchayatAssignments?: string[];
 }
 
 export class UpdateUserDto {

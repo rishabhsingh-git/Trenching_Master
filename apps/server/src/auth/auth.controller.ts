@@ -16,6 +16,17 @@ export class AuthController {
 
   @Get("me")
   async me(@Req() req: { user: RequestUser }) {
+    console.log("[AuthController] /auth/me called, returning user:", {
+      id: req.user.id,
+      username: req.user.username,
+      role: req.user.role,
+      firstName: req.user.firstName,
+      lastName: req.user.lastName,
+      phone: req.user.phone,
+      phoneType: typeof req.user.phone,
+      phoneValue: req.user.phone,
+      allKeys: Object.keys(req.user)
+    });
     return req.user;
   }
 }

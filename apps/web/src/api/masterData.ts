@@ -51,3 +51,55 @@ export async function resetRightOfWayMaster(stateId?: string, districtId?: strin
   });
 }
 
+export async function getSupervisorsByState(stateId: string) {
+  return get<Array<{ id: string; firstName: string; lastName: string; username: string; stateId: string }>>(
+    "/master-data/panchayat-pop/supervisors",
+    {
+      params: { stateId }
+    }
+  );
+}
+
+export async function getRowSupervisorsByState(stateId: string) {
+  return get<Array<{ id: string; firstName: string; lastName: string; username: string; stateId: string }>>(
+    "/master-data/right-of-way/supervisors",
+    {
+      params: { stateId }
+    }
+  );
+}
+
+export async function assignRightOfWayToSupervisor(masterId: string, supervisorId: string) {
+  return patch<RightOfWayMasterRecord, { supervisorId: string }>(
+    `/master-data/right-of-way/${masterId}/assign`,
+    { supervisorId }
+  );
+}
+
+export async function removeRightOfWaySupervisorAssignment(masterId: string, supervisorId: string) {
+  return remove<RightOfWayMasterRecord>(
+    `/master-data/right-of-way/${masterId}/assign/${supervisorId}`
+  );
+}
+
+export async function assignPanchayatPopToSupervisor(masterId: string, supervisorId: string) {
+  return patch<PanchayatPopMasterRecord, { supervisorId: string }>(
+    `/master-data/panchayat-pop/${masterId}/assign`,
+    { supervisorId }
+  );
+}
+
+export async function removePanchayatPopSupervisorAssignment(masterId: string, supervisorId: string) {
+  return remove<PanchayatPopMasterRecord>(
+    `/master-data/panchayat-pop/${masterId}/assign/${supervisorId}`
+  );
+}
+
+export async function getAssignedPanchayatPopRecords() {
+  return get<PanchayatPopMasterRecord[]>("/master-data/panchayat-pop/assigned-to-me");
+}
+
+export async function getAssignedRightOfWayRecords() {
+  return get<RightOfWayMasterRecord[]>("/master-data/right-of-way/assigned-to-me");
+}
+

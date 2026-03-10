@@ -70,11 +70,32 @@ const panchayatPopRoute = new Route({
   component: lazyRouteComponent(() => import("@/pages/PanchayatPopPage")),
 });
 
+const supervisorDashboardRoute = new Route({
+  getParentRoute: () => rootRoute,
+  path: "/supervisor-dashboard",
+  beforeLoad: requireAuth,
+  component: lazyRouteComponent(() => import("@/pages/SupervisorDashboardPage")),
+});
+
+const surveyApprovalRoute = new Route({
+  getParentRoute: () => rootRoute,
+  path: "/survey-approval",
+  beforeLoad: requireAuth,
+  component: lazyRouteComponent(() => import("@/pages/SurveyApprovalPage")),
+});
+
 const rightOfWayRoute = new Route({
   getParentRoute: () => rootRoute,
   path: "/right-of-way",
   beforeLoad: requireAuth,
   component: lazyRouteComponent(() => import("@/pages/RightOfWayPage")),
+});
+
+const rightOfWaySurveyApprovalRoute = new Route({
+  getParentRoute: () => rootRoute,
+  path: "/right-of-way-approval",
+  beforeLoad: requireAuth,
+  component: lazyRouteComponent(() => import("@/pages/RightOfWaySurveyApprovalPage")),
 });
 
 const bulkUploadRoute = new Route({
@@ -120,7 +141,10 @@ const routeTree = rootRoute.addChildren([
   rolesRoute,
   masterDataRoute,
   panchayatPopRoute,
+  supervisorDashboardRoute,
+  surveyApprovalRoute,
   rightOfWayRoute,
+  rightOfWaySurveyApprovalRoute,
   bulkUploadRoute,
   auditLogsRoute,
   notFoundRoute,

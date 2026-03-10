@@ -10,7 +10,7 @@ export class StatesController {
   constructor(private readonly statesService: StatesService) {}
 
   @Get()
-  @Roles(RoleName.SuperUser, RoleName.ProjectHead, RoleName.ProjectManager, RoleName.DistrictManager)
+  @Roles(RoleName.SuperUser, RoleName.ProjectHead, RoleName.ProjectManager, RoleName.DistrictManager, RoleName.Supervisor)
   async listStates(@Req() req: { user: RequestUser }) {
     const actor = req.user;
     if (actor.role !== RoleName.SuperUser && actor.stateId) {

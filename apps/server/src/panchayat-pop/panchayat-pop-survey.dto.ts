@@ -3,7 +3,9 @@ import { Type } from "class-transformer";
 import { SurveyStatus } from "../common/enums/survey-status.enum";
 
 export class PanchayatPopSurveyDataDto {
-  // Dropdown fields - mapped from master data
+  // Location fields - only allowed on create, not on update
+  // These are set at creation time and should not be changed
+  // Note: For updates, these fields should be filtered out on the frontend
   @IsUUID()
   @IsOptional()
   stateId?: string;
@@ -24,7 +26,7 @@ export class PanchayatPopSurveyDataDto {
   @IsOptional()
   panchayatName?: string;
 
-  // Auto-populated fields
+  // Auto-populated fields - only allowed on create
   @IsString()
   @IsOptional()
   districtCode?: string;
@@ -102,6 +104,10 @@ export class PanchayatPopSurveyDataDto {
   @IsString()
   @IsOptional()
   phase?: string; // Single or Three phase
+
+  @IsString()
+  @IsOptional()
+  electricityHours?: string; // In Hours
 
   @IsString()
   @IsOptional()
@@ -310,6 +316,10 @@ export class UpdatePanchayatPopSurveyDto {
   @IsOptional()
   projectHeadComments?: string;
 
+  @IsString()
+  @IsOptional()
+  districtManagerComments?: string;
+
   @IsEnum(SurveyStatus)
   @IsOptional()
   status?: SurveyStatus;
@@ -318,5 +328,31 @@ export class UpdatePanchayatPopSurveyDto {
   @Type(() => PanchayatPopSurveyDataDto)
   @IsOptional()
   surveyData?: PanchayatPopSurveyDataDto;
+
+  // Approval fields - these are sent by frontend for logging/debugging
+  // but backend will set them based on authenticated user's role (security)
+  @IsBoolean()
+  @IsOptional()
+  districtManagerApproved?: boolean;
+
+  @IsUUID()
+  @IsOptional()
+  districtManagerVerifiedById?: string;
+
+  @IsBoolean()
+  @IsOptional()
+  projectManagerApproved?: boolean;
+
+  @IsUUID()
+  @IsOptional()
+  projectManagerVerifiedById?: string;
+
+  @IsBoolean()
+  @IsOptional()
+  projectHeadApproved?: boolean;
+
+  @IsUUID()
+  @IsOptional()
+  projectHeadVerifiedById?: string;
 }
 
